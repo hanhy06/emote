@@ -11,7 +11,8 @@ final class MolangCompiler {
     private boolean assignsPersistentVariables;
 
     MolangEngine.CompiledExpression compile(List<Expression> expressions) {
-        return new MolangEngine.CompiledExpression(expressions.stream().map(this::normalize).toList(), this.queryUses, this.assignsPersistentVariables);
+        return new MolangEngine.CompiledExpression(
+            expressions.stream().map(this::normalize).toList(), this.queryUses, this.assignsPersistentVariables);
     }
 
     private Expression normalize(Expression expression) {
@@ -19,18 +20,30 @@ final class MolangCompiler {
             return normalizeTernary(ternary);
         }
         if (expression instanceof BinaryExpression binary) {
-            String query = binary.op() == BinaryExpression.Op.ASSIGN ? memberName(binary.left(), "q", "query") : null;
-            if (query != null) this.queryUses.add(new MolangEngine.QueryUse(query, MolangEngine.QueryUseKind.ASSIGNMENT, 0));
-            if (binary.op() == BinaryExpression.Op.ASSIGN && memberName(binary.left(), "v", "variable") != null) this.assignsPersistentVariables = true;
-            return new BinaryExpression(binary.op(), query == null ? normalize(binary.left()) : binary.left(), normalize(binary.right()));
+            String queryName = binary.op() == BinaryExpression.Op.ASSIGN ? memberName(binary.left(), "q", "query") : null;
+            if (queryName != null) {
+                this.queryUses.add(new MolangEngine.QueryUse(queryName, MolangEngine.QueryUseKind.ASSIGNMENT, 0));
+            }
+            if (binary.op() == BinaryExpression.Op.ASSIGN
+                && memberName(binary.left(), "v", "variable") != null) {
+                this.assignsPersistentVariables = true;
+            }
+            return new BinaryExpression(
+                binary.op(),
+                queryName == null ? normalize(binary.left()) : binary.left(),
+                normalize(binary.right())
+            );
         }
         if (expression instanceof UnaryExpression unary) {
             return new UnaryExpression(unary.op(), normalize(unary.expression()));
         }
         if (expression instanceof AccessExpression access) {
-            String query = memberName(access, "q", "query");
-            if (query != null) this.queryUses.add(new MolangEngine.QueryUse(query, MolangEngine.QueryUseKind.VALUE, 0));
-            return new AccessExpression(query == null ? normalize(access.object()) : access.object(), access.property());
+            String queryName = memberName(access, "q", "query");
+            if (queryName != null) {
+                this.queryUses.add(new MolangEngine.QueryUse(queryName, MolangEngine.QueryUseKind.VALUE, 0));
+            }
+            return new AccessExpression(
+                queryName == null ? normalize(access.object()) : access.object(), access.property());
         }
         if (expression instanceof ArrayAccessExpression arrayAccess) {
             return new ArrayAccessExpression(normalize(arrayAccess.array()), normalize(arrayAccess.index()));
@@ -39,9 +52,14 @@ final class MolangCompiler {
             if (call.function() instanceof UnaryExpression unary && unary.op() != UnaryExpression.Op.RETURN) {
                 return normalize(new UnaryExpression(unary.op(), new CallExpression(unary.expression(), call.arguments())));
             }
-            String query = memberName(call.function(), "q", "query");
-            if (query != null) this.queryUses.add(new MolangEngine.QueryUse(query, MolangEngine.QueryUseKind.CALL, call.arguments().size()));
-            return new CallExpression(query == null ? normalize(call.function()) : call.function(), call.arguments().stream().map(this::normalize).toList());
+            String queryName = memberName(call.function(), "q", "query");
+            if (queryName != null) {
+                this.queryUses.add(new MolangEngine.QueryUse(queryName, MolangEngine.QueryUseKind.CALL, call.arguments().size()));
+            }
+            return new CallExpression(
+                queryName == null ? normalize(call.function()) : call.function(),
+                call.arguments().stream().map(this::normalize).toList()
+            );
         }
         if (expression instanceof ExecutionScopeExpression scope) {
             return new ExecutionScopeExpression(scope.expressions().stream().map(this::normalize).toList());

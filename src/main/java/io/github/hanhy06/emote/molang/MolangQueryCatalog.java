@@ -11,13 +11,14 @@ public final class MolangQueryCatalog {
     private static final Catalog CATALOG = loadCatalog();
     private static final Set<String> SUPPORTED_VALUES = CATALOG.values();
     private static final Map<String, QuerySignature> SUPPORTED_FUNCTIONS = CATALOG.functions();
-    private static final Set<String> SUPPORTED_QUERIES = java.util.stream.Stream.concat(SUPPORTED_VALUES.stream(), SUPPORTED_FUNCTIONS.keySet().stream())
+    private static final Set<String> SUPPORTED_QUERIES = java.util.stream.Stream.concat(
+        SUPPORTED_VALUES.stream(), SUPPORTED_FUNCTIONS.keySet().stream())
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
-
-    public static Set<String> queryNames() { return SUPPORTED_QUERIES; }
 
     private MolangQueryCatalog() {
     }
+
+    public static Set<String> queryNames() { return SUPPORTED_QUERIES; }
 
     private static Catalog loadCatalog() {
         try (var reader = new InputStreamReader(
@@ -30,9 +31,11 @@ public final class MolangQueryCatalog {
             var functions = new LinkedHashMap<String, QuerySignature>();
             for (var entry : root.getAsJsonObject("functions").entrySet()) {
                 JsonObject signature = entry.getValue().getAsJsonObject();
-                int minimum = signature.get("minimumArguments").getAsInt();
-                int maximum = signature.has("maximumArguments") ? signature.get("maximumArguments").getAsInt() : Integer.MAX_VALUE;
-                functions.put(entry.getKey(), new QuerySignature(minimum, maximum));
+                int minimumArguments = signature.get("minimumArguments").getAsInt();
+                int maximumArguments = signature.has("maximumArguments")
+                    ? signature.get("maximumArguments").getAsInt()
+                    : Integer.MAX_VALUE;
+                functions.put(entry.getKey(), new QuerySignature(minimumArguments, maximumArguments));
             }
             return new Catalog(Set.copyOf(values), Map.copyOf(functions));
         } catch (Exception exception) {

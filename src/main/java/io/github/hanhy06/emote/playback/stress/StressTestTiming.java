@@ -8,49 +8,49 @@ final class StressTestTiming {
     enum ThreadRole { MAIN, WORKER }
 
     private final LongSupplier clock;
-    private final int[] active = new int[Phase.values().length];
-    private final long[] durations = new long[Phase.values().length];
-    private final int[] activeThreads = new int[ThreadRole.values().length];
-    private final long[] threadNanos = new long[ThreadRole.values().length];
-    private long lastNanos;
+    private final int[] activePhaseCounts = new int[Phase.values().length];
+    private final long[] phaseDurationsNanos = new long[Phase.values().length];
+    private final int[] activeThreadCounts = new int[ThreadRole.values().length];
+    private final long[] threadDurationsNanos = new long[ThreadRole.values().length];
+    private long lastUpdateNanos;
     private boolean finished;
 
     StressTestTiming() { this(System::nanoTime); }
 
     StressTestTiming(LongSupplier clock) {
         this.clock = clock;
-        this.lastNanos = clock.getAsLong();
+        this.lastUpdateNanos = clock.getAsLong();
     }
 
     synchronized void begin(Phase phase) {
         if (this.finished) return;
         update(this.clock.getAsLong());
-        this.active[phase.ordinal()]++;
+        this.activePhaseCounts[phase.ordinal()]++;
     }
 
     synchronized void end(Phase phase) {
         if (this.finished) return;
         update(this.clock.getAsLong());
-        this.active[phase.ordinal()]--;
+        this.activePhaseCounts[phase.ordinal()]--;
     }
 
     synchronized void begin(ThreadRole thread) {
         if (this.finished) return;
         update(this.clock.getAsLong());
-        this.active[Phase.EMOTE.ordinal()]++;
-        this.activeThreads[thread.ordinal()]++;
+        this.activePhaseCounts[Phase.EMOTE.ordinal()]++;
+        this.activeThreadCounts[thread.ordinal()]++;
     }
 
     synchronized void end(ThreadRole thread) {
         if (this.finished) return;
         update(this.clock.getAsLong());
-        this.active[Phase.EMOTE.ordinal()]--;
-        this.activeThreads[thread.ordinal()]--;
+        this.activePhaseCounts[Phase.EMOTE.ordinal()]--;
+        this.activeThreadCounts[thread.ordinal()]--;
     }
 
     synchronized long nanos(ThreadRole thread) {
         if (!this.finished) update(this.clock.getAsLong());
-        return this.threadNanos[thread.ordinal()];
+        return this.threadDurationsNanos[thread.ordinal()];
     }
 
     synchronized long[] finish() {
@@ -58,21 +58,23 @@ final class StressTestTiming {
             update(this.clock.getAsLong());
             this.finished = true;
         }
-        return this.durations.clone();
+        return this.phaseDurationsNanos.clone();
     }
 
-    private void update(long now) {
-        int phase = Phase.SERVER_IDLE.ordinal();
-        for (int index = 0; index < phase; index++) {
-            if (this.active[index] > 0) {
-                phase = index;
+    private void update(long nowNanos) {
+        int phaseIndex = Phase.SERVER_IDLE.ordinal();
+        for (int candidatePhaseIndex = 0; candidatePhaseIndex < phaseIndex; candidatePhaseIndex++) {
+            if (this.activePhaseCounts[candidatePhaseIndex] > 0) {
+                phaseIndex = candidatePhaseIndex;
                 break;
             }
         }
-        this.durations[phase] += now - this.lastNanos;
-        for (int index = 0; index < this.activeThreads.length; index++) {
-            if (this.activeThreads[index] > 0) this.threadNanos[index] += now - this.lastNanos;
+        this.phaseDurationsNanos[phaseIndex] += nowNanos - this.lastUpdateNanos;
+        for (int threadIndex = 0; threadIndex < this.activeThreadCounts.length; threadIndex++) {
+            if (this.activeThreadCounts[threadIndex] > 0) {
+                this.threadDurationsNanos[threadIndex] += nowNanos - this.lastUpdateNanos;
+            }
         }
-        this.lastNanos = now;
+        this.lastUpdateNanos = nowNanos;
     }
 }
