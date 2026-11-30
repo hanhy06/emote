@@ -10,6 +10,10 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 
+/**
+ * Ordered Animation choices and waits; referenced Animations are resolved and checked when the Sequence is registered.
+ * Choices for every repetition are selected when a playback session is created.
+ */
 public record EmoteSequence(
     Identifier id,
     EmoteMetadata metadata,
@@ -17,6 +21,7 @@ public record EmoteSequence(
     List<Step> steps,
     List<EmoteCallback> callbacks
 ) {
+    /** Choice targets that continue, end repetitions of the current step, or clear the pose until playback is moved. */
     public enum Control {
         CONTINUE(Identifier.parse("emote:continue")),
         BREAK(Identifier.parse("emote:break")),
@@ -57,6 +62,7 @@ public record EmoteSequence(
         }
     }
 
+    /** Player behavior and cooldown measured in game ticks. */
     public record Settings(int cooldownTicks, EmotePlayerBehavior playerBehavior) {
         public Settings {
             if (cooldownTicks < 0) {
@@ -69,6 +75,10 @@ public record EmoteSequence(
     public sealed interface Step permits AnimationStep, WaitStep {
     }
 
+    /**
+     * Selects a choice for each of {@code repeat} repetitions; transitions between Animation poses use game ticks.
+     * Choices must have unique targets and either all zero chances or positive chances totaling 100.
+     */
     public record AnimationStep(List<Choice> choices, int repeat, int transitionTicks) implements Step {
         public AnimationStep {
             choices = List.copyOf(choices);
@@ -114,6 +124,7 @@ public record EmoteSequence(
         }
     }
 
+    /** Holds the current pose for a positive number of game ticks. */
     public record WaitStep(int ticks) implements Step {
         public WaitStep {
             if (ticks < 1) {
@@ -122,6 +133,7 @@ public record EmoteSequence(
         }
     }
 
+    /** Targets an Animation or control identifier; zero chance selects equal weighting for the whole step. */
     public record Choice(Identifier targetId, int chance) {
         public Choice {
             Objects.requireNonNull(targetId, "targetId");

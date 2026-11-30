@@ -85,6 +85,7 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     ServerLevel level() { return this.level; }
     List<AttachmentInstance> displayAttachments() { return this.displayAttachments; }
 
+    // Stage the next root placement here; applyPlacement mutates display entities after frame calculation.
     public void preparePlacement(RootTransform placement, float rotationDeadzone) {
         this.preparedRoot = new RootTransform(placement.position(), this.root.yaw(), this.root.rotationMatrix());
         float difference = Mth.wrapDegrees(placement.yaw() - this.viewYaw);

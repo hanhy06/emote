@@ -3,6 +3,7 @@ package io.github.hanhy06.emote.api;
 import java.nio.file.Path;
 import java.util.Objects;
 
+/** Reports a content loading failure and its source field path, such as {@code $.nodes.root}. */
 public class EmoteLoadException extends Exception {
     private final Path sourcePath;
     private final String fieldPath;

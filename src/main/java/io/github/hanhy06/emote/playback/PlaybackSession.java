@@ -259,6 +259,7 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
         }
     }
 
+    // Callbacks and events run only after applyFrame commits the scene and updates the applied pose.
     void dispatchFrame() {
         if (this.frame == null || !this.frameApplied || !isActive()) return;
         try {

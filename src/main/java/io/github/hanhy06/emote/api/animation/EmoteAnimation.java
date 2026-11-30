@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+/** Animation definition for registration; collection containers are copied, while JSON/NBT members and Skin remain mutable. */
 public record EmoteAnimation(Identifier id, EmoteMetadata metadata, Settings settings, Molang molang,
                              Map<String, Node> nodes, Clip clip, List<EmoteCallback> callbacks,
                              String targetMinecraftVersion, JsonObject resources, JsonObject source, Skin skin) {
@@ -86,6 +87,7 @@ public record EmoteAnimation(Identifier id, EmoteMetadata metadata, Settings set
         }
     }
 
+    /** Constant playback delays use ticks; Molang delay expressions are evaluated in seconds and converted to ticks. */
     public record PlaybackSettings(PlaybackMode mode, int loopStartTick, ScalarValue startDelay, ScalarValue loopDelay) {
         public PlaybackSettings(PlaybackMode mode, int loopStartTick, int loopDelayTicks) {
             this(mode, loopStartTick, new ConstantValue(0), new ConstantValue(loopDelayTicks));
@@ -107,6 +109,7 @@ public record EmoteAnimation(Identifier id, EmoteMetadata metadata, Settings set
         }
     }
 
+    /** parentId names another node, or is null for a root; transform matrices are multiplied in list order. */
     public record Node(String name, String parentId, Inheritance inherit, boolean visible,
                        List<Operation> transform, Map<String, Attachment> attachments, JsonObject source) {
         public Node(String parentId, List<Operation> transform, Map<String, Attachment> attachments) {
@@ -147,6 +150,10 @@ public record EmoteAnimation(Identifier id, EmoteMetadata metadata, Settings set
     public record TextAttachment(boolean visible, CompoundTag entityNbt, JsonElement text) implements Attachment {}
     public record SkinAttachment(boolean visible, PlayerSkinPart part, double from, double to) implements Attachment {}
     public record ExternalAttachment(boolean visible, Identifier key, JsonElement data) implements Attachment {}
+    /**
+     * Clip duration and event/key times are ticks. A null clock uses elapsed ticks; otherwise its expression is
+     * evaluated in seconds and converted to ticks.
+     */
     public record Clip(int durationTicks, List<Track> tracks, Events events, String clock, Map<String, SharedValue> values) {
         public Clip(int durationTicks, List<Track> tracks, Events events) { this(durationTicks, tracks, events, null, Map.of()); }
 
@@ -168,6 +175,7 @@ public record EmoteAnimation(Identifier id, EmoteMetadata metadata, Settings set
         }
     }
 
+    /** A shared value samples its driver at the current animation tick plus timeOffsetTicks. */
     public record SharedValue(List<Double> base, Driver driver, int timeOffsetTicks) {
         public SharedValue {
             base = List.copyOf(base);
@@ -177,6 +185,7 @@ public record EmoteAnimation(Identifier id, EmoteMetadata metadata, Settings set
     public enum DriverType { EXPRESSION, CURVE, STATE }
     public enum KeyPolicy { PRE, POST, SEGMENT }
 
+    /** Expression drivers use value; curve and state drivers use keys, with curve segments joining adjacent keys. */
     public record Driver(
         DriverType type,
         Value value,
@@ -192,6 +201,10 @@ public record EmoteAnimation(Identifier id, EmoteMetadata metadata, Settings set
         }
     }
 
+    /**
+     * For curves, segments interpolate from the left key's post value to the right key's pre value. Driver.atKey
+     * controls sampling at exact key ticks.
+     */
     public record Keyframe(int tick, Value pre, Value post) {}
     public enum Interpolation { STEP, LINEAR, SLERP, CATMULL_ROM, HERMITE, BEZIER }
 
@@ -267,6 +280,7 @@ public record EmoteAnimation(Identifier id, EmoteMetadata metadata, Settings set
         }
     }
 
+    /** An event scheduled at an animation tick, with a direction filter for timeline traversal. */
     public record TimelineEvent(int tick, Direction direction, Event event) {}
     public enum Direction { FORWARD, BACKWARD, BOTH }
 

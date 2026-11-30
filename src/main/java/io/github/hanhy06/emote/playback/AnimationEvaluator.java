@@ -150,6 +150,7 @@ final class AnimationEvaluator {
         calculatePose(capturePose(), new Matrix4f(), null, 0);
     }
 
+    // Capture track values and visibility for this tick; matrix composition happens later in calculatePose.
     void sampleFrame(int animationTick, int loopCount, int deltaTicks, long lifetimeTicks, boolean runMolangTick, boolean captureNbt) {
         this.sampleGeneration++;
         animationTick = Math.min(animationTick, this.animation.model().clip().durationTicks());
@@ -212,6 +213,7 @@ final class AnimationEvaluator {
         return pose;
     }
 
+    // Keep node matrices relative to the playback root; display transformations include the root rotation.
     void calculatePose(Pose pose, Matrix4fc rootMatrix, Map<String, Matrix4f> transitionStart, float progress) {
         boolean prepareTransition = transitionStart != null && (transitionStart != this.transitionInput || pose.generation != this.transitionGeneration);
         for (int index = 0; index < this.nodeIds.size(); index++) {

@@ -174,6 +174,7 @@ public final class EmotePlayback {
         });
     }
 
+    // Keep one frame outstanding until it is applied or discarded so playback state cannot advance past unapplied work.
     private Frame prepare(Supplier<AdvanceResult> preparation) {
         if (this.pendingFrame != null) throw new IllegalStateException("Playback frame has not been applied or discarded");
         Frame frame = new Frame();
@@ -318,6 +319,7 @@ public final class EmotePlayback {
         if (startAtZero && !this.eventsStopped) execute(timelineEventsAt(0));
     }
 
+    // Timeline time includes delays and transitions; animation time belongs to the active clip and may use its own clock.
     private AdvanceResult advance(int elapsedTicks, boolean continueAfterLoopBoundary) {
         if (elapsedTicks < 0) throw new IllegalArgumentException("Elapsed ticks must be non-negative");
         if (this.emote instanceof PreparedSequence) return advanceSequence(elapsedTicks);
@@ -1321,6 +1323,7 @@ public final class EmotePlayback {
         public @Nullable String skinAnimationId() { return this.skinAnimationId; }
         public void cancelEvents() { this.eventsCancelled = true; }
 
+        // Worker-side calculation composes sampled poses without mutating the playback scene.
         public void calculate() {
             if (this.state != FrameState.PREPARED) throw new IllegalStateException("Frame is not ready for calculation");
             this.state = FrameState.CALCULATING;
@@ -1340,6 +1343,7 @@ public final class EmotePlayback {
             }
         }
 
+        // Applying commits queued scene changes and makes this frame the playback's applied pose.
         public void apply() {
             if (this.state != FrameState.CALCULATED && !(this.state == FrameState.PREPARED && this.poses.isEmpty())) {
                 throw new IllegalStateException("Frame has not been calculated");
@@ -1355,6 +1359,7 @@ public final class EmotePlayback {
             }
         }
 
+        // Event notifications carry views captured for this frame, after its pose has been applied.
         public void dispatchEvents() {
             if (this.state != FrameState.APPLIED) throw new IllegalStateException("Frame has not been applied");
             this.state = FrameState.DISPATCHED;

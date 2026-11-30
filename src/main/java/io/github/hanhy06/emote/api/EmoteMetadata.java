@@ -5,6 +5,7 @@ import io.github.hanhy06.emote.util.EmoteTags;
 
 import java.util.*;
 
+/** User-facing emote metadata; tags are immutable and extension JSON is defensively copied. */
 public record EmoteMetadata(String name, String description, List<String> tags, Map<String, JsonElement> additional) {
     public EmoteMetadata(String name, String description) {
         this(name, description, EmoteTags.extract(description), Map.of());
@@ -26,6 +27,7 @@ public record EmoteMetadata(String name, String description, List<String> tags, 
         additional = copyAdditional(additional);
     }
 
+    /** Returns an unmodifiable map containing copies of the stored JSON values. */
     @Override
     public Map<String, JsonElement> additional() {
         return copyAdditional(this.additional);

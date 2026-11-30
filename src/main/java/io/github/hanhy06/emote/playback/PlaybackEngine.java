@@ -132,6 +132,7 @@ public final class PlaybackEngine implements ConfigListener {
 
     public boolean contains(PlaybackSession session) { return findSession(session.sessionId()) == session; }
 
+    // START_SERVER_TICK prepares playback inputs on the server thread; pose calculation runs on the playback worker.
     public void beginTick() {
         if (this.frameTask != null || !this.framePlaybacks.isEmpty()) throw new IllegalStateException("Previous emote tick has not finished");
         List<PlaybackSession> frames = new ArrayList<>();
@@ -180,6 +181,7 @@ public final class PlaybackEngine implements ConfigListener {
         if (interrupted) throw new IllegalStateException("Interrupted while waiting for the emote worker");
     }
 
+    // END_SERVER_TICK waits for calculation, applies the frames, then dispatches their events.
     public void tick() {
         long endTickStartedNanos = System.nanoTime();
         try {
