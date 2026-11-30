@@ -79,20 +79,18 @@ public final class EmoteApiImpl extends EmoteApi {
         var preparation = this.skins.prepareNamedSkin("", emote);
         if (!preparation.ready()) return PlayResult.failure(preparation.preparing()
             ? "Preparing the default skin… " + preparation.progressPercent() + "%" : "No complete default skin is available.");
-        var result = this.engine.start(new PlaybackEngine.Request(world, RootTransform.create(placement.position(), placement.yaw()),
-            emote, Map.of(), MolangQuerySource.EMPTY, null, preparation.textures(), PlaybackEngine.Lifecycle.NONE, placement.mode(), false), null);
+        var result = this.engine.start(
+            new PlaybackEngine.Request(
+                world, RootTransform.create(placement.position(), placement.yaw()), emote,
+                Map.of(), MolangQuerySource.EMPTY, null, preparation.textures(),
+                PlaybackEngine.Lifecycle.NONE, placement.mode(), false
+            ),
+            null
+        );
         return switch (result) {
             case PlaybackEngine.StartResult.Success success -> new PlayResult.Success(success.session().view());
             case PlaybackEngine.StartResult.Failure failure -> PlayResult.failure(failure.message());
         };
-    }
-
-    private static boolean hasPlayerCommands(PreparedAnimation animation) {
-        var events = animation.model().clip().events();
-        return Stream.of(events.start().stream(), events.timeline().stream().map(EmoteAnimation.TimelineEvent::event),
-                events.loop().stream(), events.stop().stream())
-            .flatMap(Function.identity())
-            .anyMatch(event -> !event.commands().isEmpty() && event.source().type() == EmoteAnimation.SourceType.PLAYER);
     }
 
     @Override
@@ -147,11 +145,6 @@ public final class EmoteApiImpl extends EmoteApi {
     }
 
     @Override
-    public ListenerRegistration addPlayListener(EmotePlayListener listener) {
-        return this.events.addPlayListener(listener);
-    }
-
-    @Override
     public Optional<Playback> getPlayback(UUID sessionId) {
         Objects.requireNonNull(sessionId, "sessionId");
         requireServerThread();
@@ -164,8 +157,21 @@ public final class EmoteApiImpl extends EmoteApi {
     }
 
     @Override
+    public ListenerRegistration addPlayListener(EmotePlayListener listener) {
+        return this.events.addPlayListener(listener);
+    }
+
+    @Override
     public ListenerRegistration addPlaybackListener(EmotePlaybackListener listener) {
         return this.events.addPlaybackListener(listener);
+    }
+
+    private static boolean hasPlayerCommands(PreparedAnimation animation) {
+        var events = animation.model().clip().events();
+        return Stream.of(events.start().stream(), events.timeline().stream().map(EmoteAnimation.TimelineEvent::event),
+                events.loop().stream(), events.stop().stream())
+            .flatMap(Function.identity())
+            .anyMatch(event -> !event.commands().isEmpty() && event.source().type() == EmoteAnimation.SourceType.PLAYER);
     }
 
     private void requireServerThread() {
@@ -190,10 +196,7 @@ public final class EmoteApiImpl extends EmoteApi {
 
         @Override
         public boolean isRegistered() {
-            return EmoteApiImpl.this.emoteCatalog.isApiRegistrationActive(
-                this.id.toString(),
-                this.registrationId
-            );
+            return EmoteApiImpl.this.emoteCatalog.isApiRegistrationActive(this.id.toString(), this.registrationId);
         }
 
         @Override

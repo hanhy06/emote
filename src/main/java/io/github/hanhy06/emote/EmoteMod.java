@@ -37,6 +37,8 @@ import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.stream.Collectors;
+
 public class EmoteMod implements ModInitializer {
     public static final String MOD_ID = "emote";
     // Entities with this tag are excluded from world saves.
@@ -61,8 +63,13 @@ public class EmoteMod implements ModInitializer {
         PlayerSkinManager skins = new PlayerSkinManager(
             new SkinBakeCoordinator(accounts, skinBaker, minecraftSkins, skinCache, accountQueue, mineSkin)
         );
-        catalog.addListener(_ -> skins.setEmotes(catalog.animations(), catalog.fileEmotes().stream()
-            .filter(PreparedAnimation.class::isInstance).map(PreparedEmote::sourcePath).collect(java.util.stream.Collectors.toUnmodifiableSet())));
+        catalog.addListener(_ -> skins.setEmotes(
+            catalog.animations(),
+            catalog.fileEmotes().stream()
+                .filter(PreparedAnimation.class::isInstance)
+                .map(PreparedEmote::sourcePath)
+                .collect(Collectors.toUnmodifiableSet())
+        ));
 
         PlaybackEngine engine = new PlaybackEngine();
         PlayerPlaybackManager playback = new PlayerPlaybackManager(engine, skins);
@@ -77,15 +84,7 @@ public class EmoteMod implements ModInitializer {
         playback.addStateListener(cooldowns);
         playback.addStateListener(playbackStateSync);
 
-        EmoteApiImpl api = new EmoteApiImpl(
-            catalog,
-            play,
-            playback,
-            engine,
-            skins,
-            apiEvents,
-            wheelSync::syncAll
-        );
+        EmoteApiImpl api = new EmoteApiImpl(catalog, play, playback, engine, skins, apiEvents, wheelSync::syncAll);
         engine.setStateListener(apiEvents);
         ExampleCallbacks.registerAll(api);
 
@@ -95,14 +94,7 @@ public class EmoteMod implements ModInitializer {
         configManager.addListener(skins);
         configManager.addListener(engine);
         ResourcePackService resources = new ResourcePackService(configManager);
-        ReloadService reload = new ReloadService(
-            configManager,
-            catalog,
-            new EmoteDirectoryLoader(),
-            engine,
-            wheelSync,
-            resources
-        );
+        ReloadService reload = new ReloadService(configManager, catalog, new EmoteDirectoryLoader(), engine, wheelSync, resources);
 
         UserCommand userCommand = new UserCommand(playback, new EmoteMenu(configManager, catalog, queries, playback), queries, play);
         AdminCommand adminCommand = new AdminCommand(catalog, playback, engine, reload, configManager, skins);

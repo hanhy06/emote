@@ -119,6 +119,11 @@ public final class VirtualDisplayTracker {
         return viewers;
     }
 
+    private static void enqueue(Map<ServerGamePacketListenerImpl, List<DisplayPacket>> outbound,
+                                ServerGamePacketListenerImpl viewer, DisplayPacket packet) {
+        outbound.computeIfAbsent(viewer, ignored -> new ArrayList<>()).add(packet);
+    }
+
     record Position(Vec3 value, float yaw, float pitch, float headYaw, boolean onGround) {
         static Position capture(Display display) {
             return new Position(display.position(), display.getYRot(), display.getXRot(), display.getYHeadRot(), display.onGround());
@@ -127,11 +132,6 @@ public final class VirtualDisplayTracker {
         ClientboundEntityPositionSyncPacket packet(int id) {
             return new ClientboundEntityPositionSyncPacket(id, PositionPath.of(this.value), this.yaw, this.pitch, this.headYaw, this.onGround);
         }
-    }
-
-    private static void enqueue(Map<ServerGamePacketListenerImpl, List<DisplayPacket>> outbound,
-                                ServerGamePacketListenerImpl viewer, DisplayPacket packet) {
-        outbound.computeIfAbsent(viewer, ignored -> new ArrayList<>()).add(packet);
     }
 
     private record DisplayUpdate(int id, UUID uuid, EntityType<?> type, Position position, Vec3 velocity,
