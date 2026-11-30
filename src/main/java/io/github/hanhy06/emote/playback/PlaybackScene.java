@@ -46,12 +46,18 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public final class PlaybackScene implements EmotePlayback.PoseTarget {
+    private static final String SKIN_PROFILE_NAME = "emote";
+    private static final int RESPONSIVE_INTERPOLATION_TICKS = 1;
+    private static final int VIEW_ROTATION_INTERPOLATION_TICKS = 3;
+    private static final float TRANSFORM_UPDATE_EPSILON = 1e-5F;
+
     private final ServerLevel level;
     private final PreparedEmote emote;
     private final VirtualDisplayTracker displays;
-    private RootTransform root;
     private final Map<String, NodeInstance> nodes;
     private final List<AttachmentInstance> displayAttachments;
+
+    private RootTransform root;
     private Map<String, Map<PlayerSkinRegion, String>> skins = Map.of();
     private @Nullable Map<PlayerSkinRegion, String> appliedSkin;
     private @Nullable String skinAnimationId;
@@ -206,11 +212,6 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
         PropertyMap properties = new PropertyMap(ImmutableMultimap.of("textures", new Property("textures", textureValue)));
         return ResolvableProfile.createResolved(new GameProfile(profileId, SKIN_PROFILE_NAME, properties));
     }
-
-    private static final String SKIN_PROFILE_NAME = "emote";
-    private static final int RESPONSIVE_INTERPOLATION_TICKS = 1;
-    private static final int VIEW_ROTATION_INTERPOLATION_TICKS = 3;
-    private static final float TRANSFORM_UPDATE_EPSILON = 1e-5F;
 
     public static PlaybackScene create(ServerLevel level, RootTransform root, PreparedEmote emote, VirtualDisplayTracker displays) {
         LinkedHashMap<String, NodeInstance> instances = new LinkedHashMap<>();

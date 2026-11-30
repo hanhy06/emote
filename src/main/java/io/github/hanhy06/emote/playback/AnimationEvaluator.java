@@ -23,9 +23,8 @@ final class AnimationEvaluator {
     private final Matrix4f[] matrices;
     private final Matrix4fc[] poseMatrices;
     private final Transformation[] transformations;
-    private final Transformation[] transitionStarts, transitionEnds;
-    private Map<String, Matrix4f> transitionInput;
-    private long sampleGeneration, transitionGeneration;
+    private final Transformation[] transitionStarts;
+    private final Transformation[] transitionEnds;
     private final Quaternionf[] orientations;
     private final boolean[] visibility;
     private final List<Map<String, Boolean>> attachmentVisibility = new ArrayList<>();
@@ -33,19 +32,29 @@ final class AnimationEvaluator {
     private final Map<Track, Boolean> sampledVisibility = new IdentityHashMap<>();
     private final Map<Track, double[]> blendedValues = new IdentityHashMap<>();
     private final Map<Driver, int[]> keyCursors = new IdentityHashMap<>();
-    private final Matrix4f local = new Matrix4f(), operationMatrix = new Matrix4f();
+    private final Matrix4f local = new Matrix4f();
+    private final Matrix4f operationMatrix = new Matrix4f();
     private final Matrix4f displayMatrix = new Matrix4f();
-    private final Matrix4f inherited = new Matrix4f(), residual = new Matrix4f(), parentLinear = new Matrix4f();
+    private final Matrix4f inherited = new Matrix4f();
+    private final Matrix4f residual = new Matrix4f();
+    private final Matrix4f parentLinear = new Matrix4f();
     private final Quaternionf operationRotation = new Quaternionf();
-    private final Quaterniond quaternion = new Quaterniond(), slerpStart = new Quaterniond(), slerpEnd = new Quaterniond();
+    private final Quaterniond quaternion = new Quaterniond();
+    private final Quaterniond slerpStart = new Quaterniond();
+    private final Quaterniond slerpEnd = new Quaterniond();
     private final Map<String, Map<String, CompoundTag>> nbt = new HashMap<>();
     private final Map<String, Map<String, Set<String>>> nbtRemoved = new HashMap<>();
     private final Map<String, CompoundTag> nbtCaptures = new HashMap<>();
-    private int nbtCycle;
-    private MolangEngine.Session session;
     private final Map<String, double[]> sharedValues = new HashMap<>();
     private final Set<String> evaluatingValues = new HashSet<>();
-    private int sampleAnimationTick, sampleLoop;
+
+    private Map<String, Matrix4f> transitionInput;
+    private long sampleGeneration;
+    private long transitionGeneration;
+    private int nbtCycle;
+    private MolangEngine.Session session;
+    private int sampleAnimationTick;
+    private int sampleLoopCount;
     private double sampleProgress;
 
     AnimationEvaluator(PreparedAnimation animation, MolangQuerySource querySource) {
@@ -96,7 +105,9 @@ final class AnimationEvaluator {
         prepareFrame(previousAnimationTick, loopCount, deltaTicks, lifetimeTicks);
         if (this.animation.model().clip().clock() == null) return Math.addExact(previousAnimationTick, deltaTicks);
         double animationTick = this.session.evaluate(this.animation.expression("$.animation.clock.expression")) * 20;
-        if (!Double.isFinite(animationTick) || animationTick > Integer.MAX_VALUE) throw new IllegalStateException("$.animation.clock.expression produced an invalid tick count");
+        if (!Double.isFinite(animationTick) || animationTick > Integer.MAX_VALUE) {
+            throw new IllegalStateException("$.animation.clock.expression produced an invalid tick count");
+        }
         return (int) Math.round(Math.max(0, animationTick));
     }
 
@@ -120,9 +131,9 @@ final class AnimationEvaluator {
     Transformation transformation(int index) { return this.transformations[index]; }
 
     private void setFrameQueries(int animationTick, int loopCount, int deltaTicks, long lifetimeTicks) {
-        if (animationTick != this.sampleAnimationTick || loopCount != this.sampleLoop) this.sharedValues.clear();
+        if (animationTick != this.sampleAnimationTick || loopCount != this.sampleLoopCount) this.sharedValues.clear();
         this.sampleAnimationTick = animationTick;
-        this.sampleLoop = loopCount;
+        this.sampleLoopCount = loopCount;
         this.sampleProgress = 0;
         this.session.setQuery("anim_time", animationTick / 20.0);
         this.session.setQuery("anim_time_ticks", animationTick);
@@ -199,25 +210,6 @@ final class AnimationEvaluator {
             pose.nbtRemoved.put(node, removed);
         });
         return pose;
-    }
-
-    static final class Pose {
-        private final long generation;
-        private final Map<Track, double[]> values = new IdentityHashMap<>();
-        private final Map<Track, Boolean> sampledVisibility = new IdentityHashMap<>();
-        final Matrix4fc[] matrices;
-        final Transformation[] transformations;
-        final boolean[] visibility;
-        final List<Map<String, Boolean>> attachmentVisibility = new ArrayList<>();
-        final Map<String, Map<String, CompoundTag>> nbt = new HashMap<>();
-        final Map<String, Map<String, Set<String>>> nbtRemoved = new HashMap<>();
-
-        private Pose(long generation, int count) {
-            this.generation = generation;
-            this.matrices = new Matrix4fc[count];
-            this.transformations = new Transformation[count];
-            this.visibility = new boolean[count];
-        }
     }
 
     void calculatePose(Pose pose, Matrix4fc rootMatrix, Map<String, Matrix4f> transitionStart, float progress) {
@@ -380,43 +372,59 @@ final class AnimationEvaluator {
         Keyframe right = keys.get(index + 1);
         double progress = Math.min(1, (tick - left.tick()) / (right.tick() - left.tick()));
         Segment segment = driver.segments().get(index);
-        VectorValue startValues = (VectorValue) left.post(), endValues = (VectorValue) right.pre();
+        VectorValue startValues = (VectorValue) left.post();
+        VectorValue endValues = (VectorValue) right.pre();
         if (segment.interpolation() == Interpolation.STEP && driver.atKey() != KeyPolicy.SEGMENT) return vector(startValues, progress);
-        boolean component = driver.componentEvaluation();
-        double[] start = component ? null : vector(startValues, progress);
-        double[] end = component ? null : vector(endValues, progress);
-        if (driver.atKey() == KeyPolicy.SEGMENT && progress == 1) return component ? vector(endValues, progress) : end;
-        if (segment.interpolation() == Interpolation.STEP || driver.atKey() == KeyPolicy.SEGMENT && segment.interpolation() == Interpolation.BEZIER && progress == 0) return component ? vector(startValues, progress) : start;
-        double eased = component ? progress : easing(segment.easing(), progress);
+        boolean evaluatePerComponent = driver.componentEvaluation();
+        double[] start = evaluatePerComponent ? null : vector(startValues, progress);
+        double[] end = evaluatePerComponent ? null : vector(endValues, progress);
+        if (driver.atKey() == KeyPolicy.SEGMENT && progress == 1) return evaluatePerComponent ? vector(endValues, progress) : end;
+        if (segment.interpolation() == Interpolation.STEP
+            || driver.atKey() == KeyPolicy.SEGMENT && segment.interpolation() == Interpolation.BEZIER && progress == 0) {
+            return evaluatePerComponent ? vector(startValues, progress) : start;
+        }
+        double eased = evaluatePerComponent ? progress : easing(segment.easing(), progress);
         if (segment.interpolation() == Interpolation.SLERP) {
             Quaterniond rotation = PreparedAnimation.normalizeQuaternion(start, this.slerpStart)
                 .slerp(PreparedAnimation.normalizeQuaternion(end, this.slerpEnd), eased).normalize();
             return new double[]{rotation.x, rotation.y, rotation.z, rotation.w};
         }
-        double[] previous = !component && segment.interpolation() == Interpolation.CATMULL_ROM && segment.previous() != null ? vector(segment.previous(), progress) : start;
-        double[] following = !component && segment.interpolation() == Interpolation.CATMULL_ROM && segment.following() != null ? vector(segment.following(), progress) : end;
-        double[] out = !component && segment.interpolation() == Interpolation.HERMITE ? vector(segment.outTangent(), progress) : null;
-        double[] in = !component && segment.interpolation() == Interpolation.HERMITE ? vector(segment.inTangent(), progress) : null;
+        double[] previous = !evaluatePerComponent && segment.interpolation() == Interpolation.CATMULL_ROM && segment.previous() != null
+            ? vector(segment.previous(), progress) : start;
+        double[] following = !evaluatePerComponent && segment.interpolation() == Interpolation.CATMULL_ROM && segment.following() != null
+            ? vector(segment.following(), progress) : end;
+        double[] outTangent = !evaluatePerComponent && segment.interpolation() == Interpolation.HERMITE ? vector(segment.outTangent(), progress) : null;
+        double[] inTangent = !evaluatePerComponent && segment.interpolation() == Interpolation.HERMITE ? vector(segment.inTangent(), progress) : null;
         double durationSeconds = (right.tick() - left.tick()) / 20.0;
         double[] result = new double[startValues.components().size()];
         for (int componentIndex = 0; componentIndex < result.length; componentIndex++) {
-            double t = component ? easing(segment.easing(), progress) : eased;
-            double p0 = component && segment.interpolation() == Interpolation.CATMULL_ROM && segment.previous() != null ? scalar(segment.previous().components().get(componentIndex), progress) : previous == null ? 0 : previous[componentIndex];
-            double a = component ? scalar(startValues.components().get(componentIndex), progress) : start[componentIndex];
-            double b = component ? scalar(endValues.components().get(componentIndex), progress) : end[componentIndex];
-            double p1 = component && segment.interpolation() == Interpolation.CATMULL_ROM && segment.following() != null ? scalar(segment.following().components().get(componentIndex), progress) : following == null ? 0 : following[componentIndex];
+            double t = evaluatePerComponent ? easing(segment.easing(), progress) : eased;
+            double p0 = evaluatePerComponent && segment.interpolation() == Interpolation.CATMULL_ROM && segment.previous() != null
+                ? scalar(segment.previous().components().get(componentIndex), progress) : previous == null ? 0 : previous[componentIndex];
+            double a = evaluatePerComponent ? scalar(startValues.components().get(componentIndex), progress) : start[componentIndex];
+            double b = evaluatePerComponent ? scalar(endValues.components().get(componentIndex), progress) : end[componentIndex];
+            double p1 = evaluatePerComponent && segment.interpolation() == Interpolation.CATMULL_ROM && segment.following() != null
+                ? scalar(segment.following().components().get(componentIndex), progress) : following == null ? 0 : following[componentIndex];
             result[componentIndex] = switch (segment.interpolation()) {
                 case LINEAR -> a + (b - a) * t;
                 case CATMULL_ROM, HERMITE -> {
-                    double m0 = segment.interpolation() == Interpolation.HERMITE ? (component ? scalar(segment.outTangent().components().get(componentIndex), progress) : out[componentIndex]) * durationSeconds : segment.tension() * (b - (segment.previous() == null ? a : p0));
-                    double m1 = segment.interpolation() == Interpolation.HERMITE ? (component ? scalar(segment.inTangent().components().get(componentIndex), progress) : in[componentIndex]) * durationSeconds : segment.tension() * ((segment.following() == null ? b : p1) - a);
-                    double t2 = t * t, t3 = t2 * t;
+                    double m0 = segment.interpolation() == Interpolation.HERMITE
+                        ? (evaluatePerComponent ? scalar(segment.outTangent().components().get(componentIndex), progress) : outTangent[componentIndex]) * durationSeconds
+                        : segment.tension() * (b - (segment.previous() == null ? a : p0));
+                    double m1 = segment.interpolation() == Interpolation.HERMITE
+                        ? (evaluatePerComponent ? scalar(segment.inTangent().components().get(componentIndex), progress) : inTangent[componentIndex]) * durationSeconds
+                        : segment.tension() * ((segment.following() == null ? b : p1) - a);
+                    double t2 = t * t;
+                    double t3 = t2 * t;
                     yield (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * m0
                         + (-2 * t3 + 3 * t2) * b + (t3 - t2) * m1;
                 }
                 case BEZIER -> {
                     BezierHandle handle = segment.handles().get(componentIndex);
-                    double outTime, inTime, outValue, inValue;
+                    double outTime;
+                    double inTime;
+                    double outValue;
+                    double inValue;
                     if (segment.inControlFirst()) {
                         inValue = scalar(handle.inValue(), progress);
                         inTime = scalar(handle.inTime(), progress);
@@ -425,20 +433,35 @@ final class AnimationEvaluator {
                     } else {
                         outTime = scalar(handle.outTime(), progress);
                         inTime = scalar(handle.inTime(), progress);
-                        if (!handle.outRescale() && !(outTime >= 0 && outTime <= 1) || !handle.inRescale() && !(inTime >= 0 && inTime <= 1)) throw new IllegalStateException("Bezier time handles must be within [0, 1]");
+                        if (!handle.outRescale() && !(outTime >= 0 && outTime <= 1)
+                            || !handle.inRescale() && !(inTime >= 0 && inTime <= 1)) {
+                            throw new IllegalStateException("Bezier time handles must be within [0, 1]");
+                        }
                         outValue = scalar(handle.outValue(), progress);
                         inValue = scalar(handle.inValue(), progress);
                     }
-                    if (handle.outRescale()) { double clamped = Math.clamp(outTime, 0, 1); outValue /= 1 + Math.abs(clamped - outTime); outTime = clamped; }
-                    if (handle.inRescale()) { double clamped = Math.clamp(inTime, 0, 1); inValue /= 1 + Math.abs(clamped - inTime); inTime = clamped; }
+                    if (handle.outRescale()) {
+                        double clamped = Math.clamp(outTime, 0, 1);
+                        outValue /= 1 + Math.abs(clamped - outTime);
+                        outTime = clamped;
+                    }
+                    if (handle.inRescale()) {
+                        double clamped = Math.clamp(inTime, 0, 1);
+                        inValue /= 1 + Math.abs(clamped - inTime);
+                        inTime = clamped;
+                    }
                     if (!(outTime >= 0 && outTime <= 1 && inTime >= 0 && inTime <= 1)) throw new IllegalStateException("Bezier time handles must be within [0, 1]");
                     double h1 = outValue + (handle.outRelative() ? a : 0);
                     double h2 = inValue + (handle.inRelative() ? b : 0);
-                    double low = 0, high = 1;
+                    double low = 0;
+                    double high = 1;
                     for (int iteration = 0; iteration < 48; iteration++) {
                         double k = (low + high) / 2;
                         double x = cubic(0, outTime, inTime, 1, k);
-                        if (x == t) { low = high = k; break; }
+                        if (x == t) {
+                            low = high = k;
+                            break;
+                        }
                         if (x < t) low = k;
                         else high = k;
                     }
@@ -455,7 +478,8 @@ final class AnimationEvaluator {
         List<Keyframe> keys = driver.keys();
         int index = cursor[0];
         if (keys.get(index).tick() > tick) {
-            int low = 0, high = index;
+            int low = 0;
+            int high = index;
             while (low < high) {
                 int middle = (low + high + 1) >>> 1;
                 if (keys.get(middle).tick() <= tick) low = middle;
@@ -478,7 +502,9 @@ final class AnimationEvaluator {
         if (easing == null || easing.kernel().equals("linear")) return u;
         double parameter = scalar(easing.parameter(), u);
         if (easing.kernel().equals("power") && parameter <= 0
-            || Set.of("steps", "blockbench_steps").contains(easing.kernel()) && (parameter < 2 || parameter != Math.floor(parameter))) throw new IllegalStateException("Invalid easing parameter");
+            || Set.of("steps", "blockbench_steps").contains(easing.kernel()) && (parameter < 2 || parameter != Math.floor(parameter))) {
+            throw new IllegalStateException("Invalid easing parameter");
+        }
         return switch (easing.direction()) {
             case "in" -> easingBase(easing.kernel(), parameter, u);
             case "out" -> 1 - easingBase(easing.kernel(), parameter, 1 - u);
@@ -503,7 +529,8 @@ final class AnimationEvaluator {
             case "blockbench_steps" -> {
                 double step = 1 / parameter;
                 if (u > (parameter - 1) * step) yield (parameter - 1) * step;
-                double low = 0, high = parameter - 1;
+                double low = 0;
+                double high = parameter - 1;
                 while (high - low > 1) {
                     double middle = low + Math.floor((high - low) / 2);
                     if (u >= middle * step) low = middle;
@@ -545,7 +572,9 @@ final class AnimationEvaluator {
     private double sharedValue(String id, double component) {
         SharedValue definition = this.animation.model().clip().values().get(id);
         if (definition == null) throw new IllegalStateException("Unknown shared value " + id);
-        if (component != Math.floor(component) || component < 0 || component >= definition.base().size()) throw new IllegalStateException("Invalid component for shared value " + id);
+        if (component != Math.floor(component) || component < 0 || component >= definition.base().size()) {
+            throw new IllegalStateException("Invalid component for shared value " + id);
+        }
         double[] value = this.sharedValues.get(id);
         if (value == null) {
             if (!this.evaluatingValues.add(id)) throw new IllegalStateException("Cyclic shared value " + id);
@@ -560,5 +589,24 @@ final class AnimationEvaluator {
             }
         }
         return value[(int) component];
+    }
+
+    static final class Pose {
+        private final long generation;
+        private final Map<Track, double[]> values = new IdentityHashMap<>();
+        private final Map<Track, Boolean> sampledVisibility = new IdentityHashMap<>();
+        final Matrix4fc[] matrices;
+        final Transformation[] transformations;
+        final boolean[] visibility;
+        final List<Map<String, Boolean>> attachmentVisibility = new ArrayList<>();
+        final Map<String, Map<String, CompoundTag>> nbt = new HashMap<>();
+        final Map<String, Map<String, Set<String>>> nbtRemoved = new HashMap<>();
+
+        private Pose(long generation, int count) {
+            this.generation = generation;
+            this.matrices = new Matrix4fc[count];
+            this.transformations = new Transformation[count];
+            this.visibility = new boolean[count];
+        }
     }
 }

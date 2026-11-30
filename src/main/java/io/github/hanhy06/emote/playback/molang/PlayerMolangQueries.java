@@ -20,6 +20,7 @@ import static io.github.hanhy06.emote.playback.molang.MolangQueries.*;
 
 public final class PlayerMolangQueries {
     private PlayerMolangQueries() {}
+
     public static MolangQuerySource forPlayer(ServerPlayer player) {
         Objects.requireNonNull(player, "player");
         return (session, queries) -> apply(player, session, queries);
@@ -27,9 +28,12 @@ public final class PlayerMolangQueries {
 
     private static void apply(ServerPlayer player, MolangEngine.Session session, Set<String> queries) {
         if (queries.isEmpty()) return;
-        double bodyYRotation = queries.contains("body_y_rotation") || queries.contains("target_y_rotation") ? Mth.wrapDegrees(player.yBodyRot) : 0;
-        double headYRotation = queries.contains("head_y_rotation") || queries.contains("eye_target_y_rotation") || queries.contains("target_y_rotation") ? Mth.wrapDegrees(player.yHeadRot) : 0;
-        double xRotation = queries.contains("target_x_rotation") || queries.contains("body_x_rotation") || queries.contains("head_x_rotation") || queries.contains("eye_target_x_rotation") ? player.getXRot() : 0;
+        double bodyYRotation = queries.contains("body_y_rotation") || queries.contains("target_y_rotation")
+            ? Mth.wrapDegrees(player.yBodyRot) : 0;
+        double headYRotation = queries.contains("head_y_rotation") || queries.contains("eye_target_y_rotation") || queries.contains("target_y_rotation")
+            ? Mth.wrapDegrees(player.yHeadRot) : 0;
+        double xRotation = queries.contains("target_x_rotation") || queries.contains("body_x_rotation")
+            || queries.contains("head_x_rotation") || queries.contains("eye_target_x_rotation") ? player.getXRot() : 0;
         var bedOrientation = queries.contains("sleep_rotation") ? player.getBedOrientation() : null;
         double sleepRotation = bedOrientation == null ? 0.0D : bedOrientation.toYRot();
         boolean itemTiming = queries.contains("item_in_use_duration") || queries.contains("item_remaining_use_duration") || queries.contains("item_max_use_duration");
