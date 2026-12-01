@@ -46,28 +46,28 @@ function referencedResourcePaths(
   for (const reference of references) {
     if (!resources.has(reference)) throw new Error(`Animation references a missing generated resource: ${reference}`);
   }
-  const included = new Set<string>();
-  const pending = [...references];
-  while (pending.length > 0) {
-    const path = pending.pop()!;
-    if (included.has(path)) continue;
+  const includedPaths = new Set<string>();
+  const pendingPaths = [...references];
+  while (pendingPaths.length > 0) {
+    const path = pendingPaths.pop()!;
+    if (includedPaths.has(path)) continue;
     const resource = resources.get(path);
     if (resource === undefined) continue;
-    included.add(path);
+    includedPaths.add(path);
     if (resource instanceof Uint8Array || resource.kind === "json") continue;
     if (resource.kind === "item_model") {
       const modelPath = modelResourcePath(resource.model);
-      if (modelPath) pending.push(modelPath);
+      if (modelPath) pendingPaths.push(modelPath);
       continue;
     }
     for (const texture of Object.values(resource.textures)) {
       const texturePath = textureResourcePath(texture);
       if (!texturePath) continue;
-      pending.push(texturePath);
-      if (resources.has(`${texturePath}.mcmeta`)) pending.push(`${texturePath}.mcmeta`);
+      pendingPaths.push(texturePath);
+      if (resources.has(`${texturePath}.mcmeta`)) pendingPaths.push(`${texturePath}.mcmeta`);
     }
   }
-  return included;
+  return includedPaths;
 }
 
 function modelResourcePath(id: string): string | undefined {

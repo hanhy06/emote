@@ -1,5 +1,6 @@
 package io.github.hanhy06.emote.api;
 
+/** Reason a playback session is closing. */
 public enum PlaybackStopReason {
     MANUAL,
     REPLACED,

@@ -23,20 +23,23 @@ export interface PreviewModel {
   parts: PreviewPart[];
 }
 
+// Approximation changes preview poses only; authored expressions and export data remain in the document.
 export function createPreviewModel(document: ConversionDocument, animation: ConversionAnimation, frame: SelectedFrame): PreviewModel {
   const nodeIds = new Set(animation.nodeIds);
   const candidates = Object.entries(document.skinCandidates).filter(([, candidate]) => nodeIds.has(candidate.nodeId));
-  const groups = new Map<string, number>();
+  const partIndexesByGroup = new Map<string, number>();
   const candidateParts = candidates.map(([candidateId, candidate]) => {
-    if (!groups.has(candidate.groupId)) groups.set(candidate.groupId, groups.size);
-    return { candidateId, partIndex: groups.get(candidate.groupId)! };
+    if (!partIndexesByGroup.has(candidate.groupId)) partIndexesByGroup.set(candidate.groupId, partIndexesByGroup.size);
+    return { candidateId, partIndex: partIndexesByGroup.get(candidate.groupId)! };
   });
-  const reasons = new Set<string>();
-  const approximate = (reason: string) => { reasons.add(reason); };
+  const approximationReasons = new Set<string>();
+  const approximate = (reason: string) => { approximationReasons.add(reason); };
   const evaluator = new PreviewMolangEvaluator();
   const evaluate: ScalarEvaluatorIR = (value, progress, base = 0, resolveValue): number => {
     try {
-      return evaluator.evaluate(typeof value === "number" ? value : value.molang, { animationTimeSeconds, keyframeLerpTime: progress, lifeTime: animationTimeSeconds, resolveValue });
+      return evaluator.evaluate(typeof value === "number" ? value : value.molang, {
+        animationTimeSeconds, keyframeLerpTime: progress, lifeTimeSeconds: animationTimeSeconds, resolveValue,
+      });
     } catch (reason) {
       approximate(reason instanceof Error ? reason.message : String(reason));
       return base;
@@ -48,15 +51,20 @@ export function createPreviewModel(document: ConversionDocument, animation: Conv
   if (animation.clip.clock?.type === "molang") approximate("Runtime animation clock is approximated with elapsed time.");
   if (animation.clip.molang?.initialize || animation.clip.molang?.tick) approximate("Runtime Molang is preserved; dependent expressions use their base components.");
   try {
-    const poses = evaluatePose({ ...animation, nodes: Object.fromEntries(animation.nodeIds.map((id) => [id, document.nodes[id]])),
-      animation: frame.type === "create" ? { ...animation.clip, tracks: [] } : animation.clip }, animationTimeSeconds, evaluate, approximate);
+    const poses = evaluatePose({
+      ...animation,
+      nodes: Object.fromEntries(animation.nodeIds.map((id) => [id, document.nodes[id]])),
+      animation: frame.type === "create" ? { ...animation.clip, tracks: [] } : animation.clip,
+    }, animationTimeSeconds, evaluate, approximate);
     for (const [candidateId, candidate] of candidates) {
       const pose = poses[candidate.nodeId];
       if (!pose?.attachments[candidate.attachmentId]) continue;
-      parts.push({ candidateId, matrix: matrix4ToRowMajor(pose.matrix, candidateId),
-        ...(candidate.fittingOperation ? { conversionMatrix: candidate.fittingOperation.value } : {}) });
+      parts.push({
+        candidateId, matrix: matrix4ToRowMajor(pose.matrix, candidateId),
+        ...(candidate.fittingOperation ? { conversionMatrix: candidate.fittingOperation.value } : {}),
+      });
     }
-    if (reasons.size) availability = { status: "approximate", reason: [...reasons].join(" ") };
+    if (approximationReasons.size) availability = { status: "approximate", reason: [...approximationReasons].join(" ") };
   } catch (reason) {
     availability = { status: "unavailable", reason: reason instanceof Error ? reason.message : String(reason) };
   }

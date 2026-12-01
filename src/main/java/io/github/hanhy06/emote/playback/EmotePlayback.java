@@ -26,26 +26,30 @@ import java.util.function.Supplier;
 import java.util.random.RandomGenerator;
 
 public final class EmotePlayback {
+    private static final int MAX_LOOP_BOUNDARIES_PER_FRAME = 128;
+
     private final EmoteAnimation model;
     private final PreparedEmote emote;
     private final List<SelectedStep> selectedSteps;
     private final List<PlaybackTimeline.Segment> sequenceSegments;
-    private PoseTarget target;
     private final MolangQuerySource querySource;
     private final MolangEngine.Session molangSession;
     private final AnimationEvaluator evaluator;
-    private @Nullable Frame preparingFrame, pendingFrame;
-    private @Nullable PoseView notificationView;
-    private @Nullable PoseView appliedPose;
-    private @Nullable EmoteAnimation eventAnimation;
-    private @Nullable PoseView eventPose;
     private final Map<String, Matrix4f> appliedTransforms = new HashMap<>();
     private final Map<String, Boolean> appliedVisibility = new HashMap<>();
     private final Map<String, Map<String, Boolean>> appliedAttachmentVisibility = new HashMap<>();
     private final Map<String, Map<String, CompoundTag>> appliedNbt = new HashMap<>();
     private final Map<String, Map<String, Set<String>>> appliedNbtRemoved = new HashMap<>();
+    private final Map<Integer, Integer> segmentLengths = new HashMap<>();
+    private final Map<Integer, Integer> segmentStarts = new HashMap<>();
 
-    private static final int MAX_LOOP_BOUNDARIES_PER_FRAME = 128;
+    private PoseTarget target;
+    private @Nullable Frame preparingFrame;
+    private @Nullable Frame pendingFrame;
+    private @Nullable PoseView notificationView;
+    private @Nullable PoseView appliedPose;
+    private @Nullable EmoteAnimation eventAnimation;
+    private @Nullable PoseView eventPose;
     private int animationTick;
     private int timelineTick;
     private int animationStartTick;
@@ -66,8 +70,6 @@ public final class EmotePlayback {
     private int segmentTick;
     private boolean childCallbacksStarted;
     private boolean sequenceCycle;
-    private final Map<Integer, Integer> segmentLengths = new HashMap<>();
-    private final Map<Integer, Integer> segmentStarts = new HashMap<>();
     private PlaybackPhase phase = PlaybackPhase.NOT_STARTED;
     private EventExecutor eventExecutor;
     private boolean eventsStarted;
@@ -132,10 +134,30 @@ public final class EmotePlayback {
     }
 
     public Frame prepareAdvance() { return prepareAdvance(1); }
+
     public Frame prepareAdvance(int elapsedTicks) { return prepare(() -> advance(elapsedTicks, true)); }
-    public Frame prepareSeekTimeline(int timelineTick) { return prepare(() -> { seekTimeline(timelineTick); return AdvanceResult.CONTINUE; }); }
-    public Frame prepareSeekAnimation(int animationTick) { return prepare(() -> { seekAnimation(animationTick); return AdvanceResult.CONTINUE; }); }
-    public Frame prepareSeekStep(int stepIndex, int repeatIndex, int animationTick) { return prepare(() -> { seekStep(stepIndex, repeatIndex, animationTick); return AdvanceResult.CONTINUE; }); }
+
+    public Frame prepareSeekTimeline(int timelineTick) {
+        return prepare(() -> {
+            seekTimeline(timelineTick);
+            return AdvanceResult.CONTINUE;
+        });
+    }
+
+    public Frame prepareSeekAnimation(int animationTick) {
+        return prepare(() -> {
+            seekAnimation(animationTick);
+            return AdvanceResult.CONTINUE;
+        });
+    }
+
+    public Frame prepareSeekStep(int stepIndex, int repeatIndex, int animationTick) {
+        return prepare(() -> {
+            seekStep(stepIndex, repeatIndex, animationTick);
+            return AdvanceResult.CONTINUE;
+        });
+    }
+
     public Frame prepareStop(PlaybackStopReason reason) {
         return prepare(() -> {
             this.preparingFrame.fixedView = this.eventPose == null ? this.appliedPose : this.eventPose;
@@ -152,6 +174,7 @@ public final class EmotePlayback {
         });
     }
 
+    // Keep one frame outstanding until it is applied or discarded so playback state cannot advance past unapplied work.
     private Frame prepare(Supplier<AdvanceResult> preparation) {
         if (this.pendingFrame != null) throw new IllegalStateException("Playback frame has not been applied or discarded");
         Frame frame = new Frame();
@@ -296,6 +319,7 @@ public final class EmotePlayback {
         if (startAtZero && !this.eventsStopped) execute(timelineEventsAt(0));
     }
 
+    // Timeline time includes delays and transitions; animation time belongs to the active clip and may use its own clock.
     private AdvanceResult advance(int elapsedTicks, boolean continueAfterLoopBoundary) {
         if (elapsedTicks < 0) throw new IllegalArgumentException("Elapsed ticks must be non-negative");
         if (this.emote instanceof PreparedSequence) return advanceSequence(elapsedTicks);
@@ -312,7 +336,9 @@ public final class EmotePlayback {
         if (this.model.settings().playback().mode() == EmoteAnimation.PlaybackMode.SERVER_SYNC) {
             this.cycleTick += elapsedTicks;
             placeAtCycleTick(this.cycleTick);
-            if (this.loopCount - previousLoop > MAX_LOOP_BOUNDARIES_PER_FRAME) throw new IllegalStateException("Server clock crossed too many loop boundaries in one frame");
+            if (this.loopCount - previousLoop > MAX_LOOP_BOUNDARIES_PER_FRAME) {
+                throw new IllegalStateException("Server clock crossed too many loop boundaries in one frame");
+            }
             if (this.phase == PlaybackPhase.RUNNING || previousPhase != this.phase || this.loopCount != previousLoop) {
                 this.evaluator.prepareFrame(this.animationTick, this.loopCount, elapsedTicks, this.lifetimeTicks);
                 return advanceAnimationPose(elapsedTicks, false, previousAnimationTick, previousLoop, previousPhase,
@@ -398,7 +424,9 @@ public final class EmotePlayback {
                 this.segmentTick = 0;
                 return AdvanceResult.CONTINUE;
             }
-            if (++this.frameBoundaries > MAX_LOOP_BOUNDARIES_PER_FRAME) throw new IllegalStateException("Clock crossed more than " + MAX_LOOP_BOUNDARIES_PER_FRAME + " loop boundaries in one frame");
+            if (++this.frameBoundaries > MAX_LOOP_BOUNDARIES_PER_FRAME) {
+                throw new IllegalStateException("Clock crossed more than " + MAX_LOOP_BOUNDARIES_PER_FRAME + " loop boundaries in one frame");
+            }
             this.loopDelayTicks = this.evaluator.delay(playback.loopDelay(), durationTicks, this.loopCount, this.deltaTicks, this.lifetimeTicks);
             this.loopOverflow = next - durationTicks;
             this.phase = PlaybackPhase.LOOP_BOUNDARY;
@@ -559,7 +587,8 @@ public final class EmotePlayback {
     }
 
     private void startChildEvents(boolean replayZero) {
-        if (!this.eventsStarted || this.eventsStopped || this.child == null || this.child.phase != PlaybackPhase.RUNNING || this.sequenceSegments.get(this.sequenceSegment).phase() != PlaybackTimeline.Phase.ANIMATION) return;
+        if (!this.eventsStarted || this.eventsStopped || this.child == null || this.child.phase != PlaybackPhase.RUNNING
+            || this.sequenceSegments.get(this.sequenceSegment).phase() != PlaybackTimeline.Phase.ANIMATION) return;
         if (!this.child.eventsStarted) {
             this.child.eventsStarted = true;
             this.child.activateAnimationEvents(replayZero && this.child.animationTick == 0);
@@ -762,15 +791,22 @@ public final class EmotePlayback {
 
     public boolean canSeekAnimation(int animationTick) {
         EmotePlayback animation = this.emote instanceof PreparedSequence ? this.child : this;
-        if (animationTick < 0 || (animation != null && animationTick > animation.model.clip().durationTicks())) throw new IllegalArgumentException("Tick is outside the animation");
+        if (animationTick < 0 || (animation != null && animationTick > animation.model.clip().durationTicks())) {
+            throw new IllegalArgumentException("Tick is outside the animation");
+        }
         return canSeek() && cursor().phase() == PlaybackTimeline.Phase.ANIMATION;
     }
 
     private void seekAnimation(int animationTick) {
         if (!canSeekAnimation(animationTick)) return;
-        if (!(this.emote instanceof PreparedSequence)) { seekAnimationPose(animationTick); return; }
+        if (!(this.emote instanceof PreparedSequence)) {
+            seekAnimationPose(animationTick);
+            return;
+        }
         this.child.seekAnimationPose(animationTick);
-        if (this.child.model.clip().clock() == null) this.segmentLengths.put(this.sequenceSegment, this.segmentTick + this.child.model.clip().durationTicks() - animationTick);
+        if (this.child.model.clip().clock() == null) {
+            this.segmentLengths.put(this.sequenceSegment, this.segmentTick + this.child.model.clip().durationTicks() - animationTick);
+        }
         else this.segmentLengths.remove(this.sequenceSegment);
         this.segmentStarts.keySet().removeIf(index -> index > this.sequenceSegment);
         this.segmentLengths.keySet().removeIf(index -> index > this.sequenceSegment);
@@ -832,7 +868,8 @@ public final class EmotePlayback {
             if (segment.phase() == PlaybackTimeline.Phase.ANIMATION && selectedAnimation(segment).animation().model().clip().clock() != null) {
                 throw new IllegalArgumentException("A dynamic clock requires animation time or step seek");
             }
-            if (segment.phase() == PlaybackTimeline.Phase.WAIT || segment.phase() == PlaybackTimeline.Phase.TRANSITION || segment.phase() == PlaybackTimeline.Phase.LOOP_DELAY) {
+            if (segment.phase() == PlaybackTimeline.Phase.WAIT || segment.phase() == PlaybackTimeline.Phase.TRANSITION
+                || segment.phase() == PlaybackTimeline.Phase.LOOP_DELAY) {
                 var source = previousAnimation(segment.segmentIndex());
                 if (source != null && (this.child == null || this.childSelection != source)) {
                     var model = source.animation().model();
@@ -867,11 +904,14 @@ public final class EmotePlayback {
         }
         this.segmentStarts.keySet().removeIf(index -> index >= destination);
         this.segmentLengths.keySet().removeIf(index -> index >= destination);
-        if (!sameExecution && segment.phase() != PlaybackTimeline.Phase.EMPTY && segment.phase() != PlaybackTimeline.Phase.ANIMATION && segment.phase() != PlaybackTimeline.Phase.START_DELAY) {
+        if (!sameExecution && segment.phase() != PlaybackTimeline.Phase.EMPTY && segment.phase() != PlaybackTimeline.Phase.ANIMATION
+            && segment.phase() != PlaybackTimeline.Phase.START_DELAY) {
             var source = previousAnimation(destination);
             if (source != null) {
                 if (this.child == null || this.childSelection != source) {
-                    if (source.animation().model().molang().tick() != null || source.animation().model().clip().clock() != null) throw new IllegalArgumentException("Cannot reconstruct previous animation state for this sequence gap");
+                    if (source.animation().model().molang().tick() != null || source.animation().model().clip().clock() != null) {
+                        throw new IllegalArgumentException("Cannot reconstruct previous animation state for this sequence gap");
+                    }
                     prepareChild(source);
                 }
                 resetTarget();
@@ -889,7 +929,8 @@ public final class EmotePlayback {
                 this.emote.nodes().keySet().forEach(id -> applyVisibility(id, false));
             }
         }
-        if (!sameExecution && (segment.phase() == PlaybackTimeline.Phase.ANIMATION || segment.phase() == PlaybackTimeline.Phase.START_DELAY || segment.phase() == PlaybackTimeline.Phase.TRANSITION)) {
+        if (!sameExecution && (segment.phase() == PlaybackTimeline.Phase.ANIMATION || segment.phase() == PlaybackTimeline.Phase.START_DELAY
+            || segment.phase() == PlaybackTimeline.Phase.TRANSITION)) {
             this.child = null;
         }
         this.sequenceSegment = destination;
@@ -933,7 +974,8 @@ public final class EmotePlayback {
             offset = this.segmentStarts.getOrDefault(segment.segmentIndex(), offset);
             Integer length = sequenceSegmentDurationTicks(segment.segmentIndex());
             Integer end = offset == null || length == null ? null : Math.addExact(offset, length);
-            segments.add(new PlaybackTimeline.Segment(segment.segmentIndex(), segment.stepIndex(), segment.repeatIndex(), segment.phase(), offset, end, segment.animationId()));
+            segments.add(new PlaybackTimeline.Segment(segment.segmentIndex(), segment.stepIndex(), segment.repeatIndex(),
+                segment.phase(), offset, end, segment.animationId()));
             offset = end;
         }
         return new PlaybackTimeline(Identifier.parse(this.emote.id()), offset, EmoteAnimation.PlaybackMode.ONCE, 0, segments);
@@ -1031,6 +1073,215 @@ public final class EmotePlayback {
         }, false));
     }
 
+    private void applyEvaluator(PoseStep step, int interpolationDurationTicks) {
+        for (int index = 0; index < step.evaluator.nodeCount(); index++) {
+            String nodeId = step.evaluator.nodeId(index);
+            Map<String, Boolean> previous = this.appliedAttachmentVisibility.computeIfAbsent(nodeId, ignored -> new HashMap<>());
+            if (!step.pose.visibility[index]) applyVisibility(nodeId, false);
+            if (step.pose.attachmentVisibility.get(index).containsValue(false)) {
+                step.pose.attachmentVisibility.get(index).forEach((attachmentId, visible) -> {
+                    if (!visible && !Boolean.FALSE.equals(previous.put(attachmentId, false))) this.target.setVisible(nodeId, attachmentId, false);
+                });
+            }
+            applyTransform(nodeId, step.pose.matrices[index], step.pose.transformations[index], interpolationDurationTicks);
+            applyVisibility(nodeId, step.pose.visibility[index]);
+            step.pose.attachmentVisibility.get(index).forEach((attachmentId, visible) -> {
+                if (!Boolean.valueOf(visible).equals(previous.put(attachmentId, visible))) {
+                    this.target.setVisible(nodeId, attachmentId, visible);
+                }
+            });
+            for (var attachment : step.pose.nbt.getOrDefault(nodeId, Map.of()).entrySet()) {
+                applyNbt(nodeId, attachment.getKey(), attachment.getValue(), step.pose.nbtRemoved.get(nodeId).get(attachment.getKey()));
+            }
+        }
+    }
+
+    private void applyTransform(
+        String nodeId,
+        Matrix4fc matrix,
+        Transformation transformation,
+        int interpolationDurationTicks
+    ) {
+        Matrix4f applied = this.appliedTransforms.get(nodeId);
+        if (applied != null && matrix.equals(applied)) return;
+        if (applied == null) this.appliedTransforms.put(nodeId, new Matrix4f(matrix));
+        else applied.set(matrix);
+        this.target.applyTransform(nodeId, transformation, interpolationDurationTicks);
+    }
+
+    private void applyVisibility(String nodeId, boolean visible) {
+        if (this.preparingFrame != null) {
+            this.preparingFrame.applications.add(() -> applyVisibility(nodeId, visible));
+            return;
+        }
+        if (Boolean.valueOf(visible).equals(this.appliedVisibility.put(nodeId, visible))) {
+            return;
+        }
+        this.target.setVisible(nodeId, visible);
+    }
+
+    private void applyNbt(String nodeId, String attachmentId, CompoundTag nbt, Set<String> remove) {
+        Map<String, CompoundTag> previous = this.appliedNbt.computeIfAbsent(nodeId, ignored -> new HashMap<>());
+        Map<String, Set<String>> previousRemoved = this.appliedNbtRemoved.computeIfAbsent(nodeId, ignored -> new HashMap<>());
+        if (nbt.equals(previous.get(attachmentId)) && remove.equals(previousRemoved.get(attachmentId))) return;
+        previous.put(attachmentId, nbt.copy());
+        previousRemoved.put(attachmentId, Set.copyOf(remove));
+        this.target.applyNbt(nodeId, attachmentId, nbt, remove);
+    }
+
+    private void execute(
+        List<EmoteAnimation.Event> events,
+        Identifier animationId,
+        int animationTick,
+        boolean stopEvent
+    ) {
+        execute(events.stream().map(event -> new EmotePlayback.EventOccurrence(event, animationId, animationTick, stopEvent, this.preparingFrame.view())).toList());
+    }
+
+    private void execute(List<EmotePlayback.EventOccurrence> events) {
+        if (this.eventExecutor == null) {
+            return;
+        }
+        for (EmotePlayback.EventOccurrence event : events) {
+            if (this.eventsStopped && !event.stopEvent()) break;
+            EventExecutor executor = this.eventExecutor;
+            Frame frame = this.preparingFrame;
+            frame.notifications.add(new Notification(event.pose(), () -> {
+                if (event.stopEvent() && frame.owner.eventAnimation != null && frame.owner.eventAnimation.id().equals(event.animationId())) {
+                    frame.owner.eventAnimation = null;
+                }
+                executor.execute(event);
+            }, event.stopEvent()));
+        }
+    }
+
+    private static List<SelectedStep> selectSteps(List<Step> steps, RandomGenerator random) {
+        Objects.requireNonNull(random, "random");
+        List<SelectedStep> selectedSteps = new ArrayList<>();
+        for (int stepIndex = 0; stepIndex < steps.size(); stepIndex++) {
+            Step step = steps.get(stepIndex);
+            if (step instanceof WaitStep(int ticks)) {
+                selectedSteps.add(new SelectedWaitStep(ticks, stepIndex));
+                continue;
+            }
+            AnimationStep animationStep = (AnimationStep) step;
+            List<SelectedAnimationStep> selectedAnimations = new ArrayList<>();
+            int animationChoiceCount = (int) animationStep.choices().stream().filter(AnimationChoice.class::isInstance).count();
+            int previousAnimationIndex = -1;
+            for (int repeatIndex = 0; repeatIndex < animationStep.repeat(); repeatIndex++) {
+                int excludedIndex = animationChoiceCount > 1 ? previousAnimationIndex : -1;
+                int selectedIndex = WeightedChoiceSelector.selectIndex(random, animationStep.choices(), Choice::chance, excludedIndex);
+                Choice selected = animationStep.choices().get(selectedIndex);
+                if (selected instanceof AnimationChoice animation) {
+                    selectedAnimations.add(new SelectedAnimationStep(animation.animation(), false, animationStep.transitionTicks(), stepIndex, repeatIndex));
+                    previousAnimationIndex = selectedIndex;
+                } else if (((ControlChoice) selected).control() == EmoteSequence.Control.BREAK) {
+                    break;
+                } else if (((ControlChoice) selected).control() == EmoteSequence.Control.EMPTY) {
+                    appendSelectedAnimations(selectedSteps, selectedAnimations);
+                    selectedAnimations.clear();
+                    selectedSteps.add(new SelectedEmptyStep(stepIndex, repeatIndex));
+                }
+            }
+            appendSelectedAnimations(selectedSteps, selectedAnimations);
+        }
+        return selectedSteps;
+    }
+
+    private static void appendSelectedAnimations(
+        List<SelectedStep> selectedSteps,
+        List<SelectedAnimationStep> animations
+    ) {
+        for (int index = 0; index < animations.size(); index++) {
+            SelectedAnimationStep selected = animations.get(index);
+            selectedSteps.add(new SelectedAnimationStep(
+                selected.animation(),
+                index + 1 < animations.size(),
+                selected.transitionTicks(),
+                selected.stepIndex(),
+                selected.repeatIndex()
+            ));
+        }
+    }
+
+    private static List<PlaybackTimeline.Segment> sequenceSegments(List<SelectedStep> steps) {
+        List<PlaybackTimeline.Segment> segments = new ArrayList<>();
+        boolean previousPose = false;
+        for (var step : steps) {
+            if (step instanceof SelectedEmptyStep empty) {
+                segments.add(new PlaybackTimeline.Segment(segments.size(), empty.stepIndex(), empty.repeatIndex(), PlaybackTimeline.Phase.EMPTY, 0, null, null));
+                previousPose = false;
+                continue;
+            }
+            if (step instanceof SelectedWaitStep wait) {
+                segments.add(new PlaybackTimeline.Segment(segments.size(), wait.stepIndex(), null, PlaybackTimeline.Phase.WAIT, 0, wait.ticks(), null));
+                continue;
+            }
+            var selected = (SelectedAnimationStep) step;
+            var animation = selected.animation();
+            var playback = animation.model().settings().playback();
+            if (previousPose && selected.transitionTicks() > 0) addSequenceSegment(segments, selected, PlaybackTimeline.Phase.TRANSITION, selected.transitionTicks());
+            Integer startDelayTicks = playback.startDelay() instanceof EmoteAnimation.ConstantValue constant ? (int) constant.value() : null;
+            if (startDelayTicks == null || startDelayTicks > 0) addSequenceSegment(segments, selected, PlaybackTimeline.Phase.START_DELAY, startDelayTicks);
+            addSequenceSegment(segments, selected, PlaybackTimeline.Phase.ANIMATION,
+                animation.model().clip().clock() == null ? animation.model().clip().durationTicks() : null);
+            if (selected.loopDelayAfter() && playback.mode() == EmoteAnimation.PlaybackMode.LOOP) {
+                Integer delay = playback.loopDelay() instanceof EmoteAnimation.ConstantValue constant ? (int) constant.value() : null;
+                if (delay == null || delay > 0) addSequenceSegment(segments, selected, PlaybackTimeline.Phase.LOOP_DELAY, delay);
+            }
+            previousPose = true;
+        }
+        if (segments.isEmpty()) segments.add(new PlaybackTimeline.Segment(0, null, null, PlaybackTimeline.Phase.WAIT, 0, 1, null));
+        return List.copyOf(segments);
+    }
+
+    private static void addSequenceSegment(List<PlaybackTimeline.Segment> segments, SelectedAnimationStep selected,
+                                           PlaybackTimeline.Phase phase, @Nullable Integer length) {
+        segments.add(new PlaybackTimeline.Segment(segments.size(), selected.stepIndex(), selected.repeatIndex(), phase, 0, length,
+            phase == PlaybackTimeline.Phase.ANIMATION || phase == PlaybackTimeline.Phase.TRANSITION ? selected.animation().model().id() : null));
+    }
+
+    private PlaybackTimeline animationTimeline() {
+        var playback = this.model.settings().playback();
+        var mode = playback.mode();
+        boolean loops = mode == EmoteAnimation.PlaybackMode.LOOP || mode == EmoteAnimation.PlaybackMode.SERVER_SYNC;
+        Integer loopDelay = null;
+        if (this.phase == PlaybackPhase.LOOP_DELAY) {
+            loopDelay = this.loopDelayTicks;
+        } else if (playback.loopDelay() instanceof EmoteAnimation.ConstantValue constant) {
+            loopDelay = (int) constant.value();
+        }
+        List<PlaybackTimeline.Segment> segments = new ArrayList<>();
+        if (this.startDelayTicks > 0) segments.add(new PlaybackTimeline.Segment(0, null, null, PlaybackTimeline.Phase.START_DELAY, 0, this.startDelayTicks, null));
+        Integer end = this.animationEndTick;
+        segments.add(new PlaybackTimeline.Segment(segments.size(), null, null, PlaybackTimeline.Phase.ANIMATION, this.animationStartTick, end, this.model.id()));
+        if (loops && (loopDelay == null || loopDelay > 0)) {
+            segments.add(new PlaybackTimeline.Segment(segments.size(), null, null, PlaybackTimeline.Phase.LOOP_DELAY,
+                end, end == null || loopDelay == null ? null : end + loopDelay, null));
+        } else if (mode == EmoteAnimation.PlaybackMode.HOLD) {
+            segments.add(new PlaybackTimeline.Segment(segments.size(), null, null, PlaybackTimeline.Phase.HOLD, end, null, this.model.id()));
+        }
+        return new PlaybackTimeline(this.model.id(), mode == EmoteAnimation.PlaybackMode.ONCE ? end : null, mode,
+            loops ? Math.addExact(this.startDelayTicks, playback.loopStartTick()) : 0, segments);
+    }
+
+    private List<EventOccurrence> timelineEvents(int previousAnimationTick, int animationTick) {
+        if (previousAnimationTick == animationTick) return List.of();
+        boolean forward = animationTick > previousAnimationTick;
+        Comparator<EmoteAnimation.TimelineEvent> order = Comparator.comparingDouble(EmoteAnimation.TimelineEvent::tick);
+        return this.model.clip().events().timeline().stream()
+            .filter(event -> forward ? event.tick() > previousAnimationTick && event.tick() <= animationTick && event.direction() != EmoteAnimation.Direction.BACKWARD
+                : event.tick() >= animationTick && event.tick() < previousAnimationTick && event.direction() != EmoteAnimation.Direction.FORWARD)
+            .sorted(forward ? order : order.reversed())
+            .map(event -> new EventOccurrence(event.event(), this.model.id(), event.tick(), false, this.preparingFrame.view())).toList();
+    }
+
+    private List<EventOccurrence> timelineEventsAt(int animationTick) {
+        return this.model.clip().events().timeline().stream()
+            .filter(event -> event.tick() == animationTick && event.direction() != EmoteAnimation.Direction.BACKWARD)
+            .map(event -> new EventOccurrence(event.event(), this.model.id(), event.tick(), false, this.preparingFrame.view())).toList();
+    }
+
     public final class Frame {
         private final EmotePlayback owner = EmotePlayback.this;
         private final Matrix4fc root = new Matrix4f(target.frameRoot().rotationMatrix());
@@ -1065,12 +1316,14 @@ public final class EmotePlayback {
             PlaybackTimeline resolved = timeline == null ? owner.timeline() : timeline;
             return new PoseView(owner.timelineTick, owner.cursor(resolved), resolved, root, placement, orientationYaw, nodeMatrices);
         }
+
         public AdvanceResult result() { return this.result; }
         public PoseView pose() { return this.finalPose; }
         public PlaybackTimeline timeline() { return this.timeline; }
         public @Nullable String skinAnimationId() { return this.skinAnimationId; }
         public void cancelEvents() { this.eventsCancelled = true; }
 
+        // Worker-side calculation composes sampled poses without mutating the playback scene.
         public void calculate() {
             if (this.state != FrameState.PREPARED) throw new IllegalStateException("Frame is not ready for calculation");
             this.state = FrameState.CALCULATING;
@@ -1090,8 +1343,11 @@ public final class EmotePlayback {
             }
         }
 
+        // Applying commits queued scene changes and makes this frame the playback's applied pose.
         public void apply() {
-            if (this.state != FrameState.CALCULATED && !(this.state == FrameState.PREPARED && this.poses.isEmpty())) throw new IllegalStateException("Frame has not been calculated");
+            if (this.state != FrameState.CALCULATED && !(this.state == FrameState.PREPARED && this.poses.isEmpty())) {
+                throw new IllegalStateException("Frame has not been calculated");
+            }
             try {
                 for (Runnable application : this.applications) application.run();
                 owner.appliedPose = this.finalPose;
@@ -1103,6 +1359,7 @@ public final class EmotePlayback {
             }
         }
 
+        // Event notifications carry views captured for this frame, after its pose has been applied.
         public void dispatchEvents() {
             if (this.state != FrameState.APPLIED) throw new IllegalStateException("Frame has not been applied");
             this.state = FrameState.DISPATCHED;
@@ -1169,63 +1426,8 @@ public final class EmotePlayback {
     }
 
     private record Notification(PoseView view, Runnable action, boolean closing) {}
+
     private enum FrameState { PREPARED, CALCULATING, CALCULATED, APPLIED, DISPATCHED, DISCARDED, FAILED }
-
-    private void applyEvaluator(PoseStep step, int interpolationDurationTicks) {
-        for (int index = 0; index < step.evaluator.nodeCount(); index++) {
-            String nodeId = step.evaluator.nodeId(index);
-            Map<String, Boolean> previous = this.appliedAttachmentVisibility.computeIfAbsent(nodeId, ignored -> new HashMap<>());
-            if (!step.pose.visibility[index]) applyVisibility(nodeId, false);
-            if (step.pose.attachmentVisibility.get(index).containsValue(false)) {
-                step.pose.attachmentVisibility.get(index).forEach((attachmentId, visible) -> {
-                    if (!visible && !Boolean.FALSE.equals(previous.put(attachmentId, false))) this.target.setVisible(nodeId, attachmentId, false);
-                });
-            }
-            applyTransform(nodeId, step.pose.matrices[index], step.pose.transformations[index], interpolationDurationTicks);
-            applyVisibility(nodeId, step.pose.visibility[index]);
-            step.pose.attachmentVisibility.get(index).forEach((attachmentId, visible) -> {
-                if (!Boolean.valueOf(visible).equals(previous.put(attachmentId, visible))) {
-                    this.target.setVisible(nodeId, attachmentId, visible);
-                }
-            });
-            for (var attachment : step.pose.nbt.getOrDefault(nodeId, Map.of()).entrySet()) {
-                applyNbt(nodeId, attachment.getKey(), attachment.getValue(), step.pose.nbtRemoved.get(nodeId).get(attachment.getKey()));
-            }
-        }
-    }
-
-    private void applyTransform(
-        String nodeId,
-        Matrix4fc matrix,
-        Transformation transformation,
-        int interpolationDurationTicks
-    ) {
-        Matrix4f applied = this.appliedTransforms.get(nodeId);
-        if (applied != null && matrix.equals(applied)) return;
-        if (applied == null) this.appliedTransforms.put(nodeId, new Matrix4f(matrix));
-        else applied.set(matrix);
-        this.target.applyTransform(nodeId, transformation, interpolationDurationTicks);
-    }
-
-    private void applyVisibility(String nodeId, boolean visible) {
-        if (this.preparingFrame != null) {
-            this.preparingFrame.applications.add(() -> applyVisibility(nodeId, visible));
-            return;
-        }
-        if (Boolean.valueOf(visible).equals(this.appliedVisibility.put(nodeId, visible))) {
-            return;
-        }
-        this.target.setVisible(nodeId, visible);
-    }
-
-    private void applyNbt(String nodeId, String attachmentId, CompoundTag nbt, Set<String> remove) {
-        Map<String, CompoundTag> previous = this.appliedNbt.computeIfAbsent(nodeId, ignored -> new HashMap<>());
-        Map<String, Set<String>> previousRemoved = this.appliedNbtRemoved.computeIfAbsent(nodeId, ignored -> new HashMap<>());
-        if (nbt.equals(previous.get(attachmentId)) && remove.equals(previousRemoved.get(attachmentId))) return;
-        previous.put(attachmentId, nbt.copy());
-        previousRemoved.put(attachmentId, Set.copyOf(remove));
-        this.target.applyNbt(nodeId, attachmentId, nbt, remove);
-    }
 
     public enum AdvanceResult {
         CONTINUE,
@@ -1242,30 +1444,6 @@ public final class EmotePlayback {
         LOOP_DELAY,
         HOLDING,
         FINISHED
-    }
-
-    private void execute(
-        List<EmoteAnimation.Event> events,
-        Identifier animationId,
-        int animationTick,
-        boolean stopEvent
-    ) {
-        execute(events.stream().map(event -> new EmotePlayback.EventOccurrence(event, animationId, animationTick, stopEvent, this.preparingFrame.view())).toList());
-    }
-
-    private void execute(List<EmotePlayback.EventOccurrence> events) {
-        if (this.eventExecutor == null) {
-            return;
-        }
-        for (EmotePlayback.EventOccurrence event : events) {
-            if (this.eventsStopped && !event.stopEvent()) break;
-            EventExecutor executor = this.eventExecutor;
-            Frame frame = this.preparingFrame;
-            frame.notifications.add(new Notification(event.pose(), () -> {
-                if (event.stopEvent() && frame.owner.eventAnimation != null && frame.owner.eventAnimation.id().equals(event.animationId())) frame.owner.eventAnimation = null;
-                executor.execute(event);
-            }, event.stopEvent()));
-        }
     }
 
     @FunctionalInterface
@@ -1296,129 +1474,6 @@ public final class EmotePlayback {
         void applyNbt(String nodeId, String attachmentId, CompoundTag nbt, Set<String> remove);
 
         void resetAll();
-    }
-
-    private static List<SelectedStep> selectSteps(List<Step> steps, RandomGenerator random) {
-        Objects.requireNonNull(random, "random");
-        List<SelectedStep> selectedSteps = new ArrayList<>();
-        for (int stepIndex = 0; stepIndex < steps.size(); stepIndex++) {
-            Step step = steps.get(stepIndex);
-            if (step instanceof WaitStep(int ticks)) {
-                selectedSteps.add(new SelectedWaitStep(ticks, stepIndex));
-                continue;
-            }
-            AnimationStep animationStep = (AnimationStep) step;
-            List<SelectedAnimationStep> selectedAnimations = new ArrayList<>();
-            int animationChoiceCount = (int) animationStep.choices().stream().filter(AnimationChoice.class::isInstance).count();
-            int previousAnimationIndex = -1;
-            for (int repeat = 0; repeat < animationStep.repeat(); repeat++) {
-                int excludedIndex = animationChoiceCount > 1 ? previousAnimationIndex : -1;
-                int selectedIndex = WeightedChoiceSelector.selectIndex(random, animationStep.choices(), Choice::chance, excludedIndex);
-                Choice selected = animationStep.choices().get(selectedIndex);
-                if (selected instanceof AnimationChoice animation) {
-                    selectedAnimations.add(new SelectedAnimationStep(animation.animation(), false, animationStep.transitionTicks(), stepIndex, repeat));
-                    previousAnimationIndex = selectedIndex;
-                } else if (((ControlChoice) selected).control() == EmoteSequence.Control.BREAK) {
-                    break;
-                } else if (((ControlChoice) selected).control() == EmoteSequence.Control.EMPTY) {
-                    appendSelectedAnimations(selectedSteps, selectedAnimations);
-                    selectedAnimations.clear();
-                    selectedSteps.add(new SelectedEmptyStep(stepIndex, repeat));
-                }
-            }
-            appendSelectedAnimations(selectedSteps, selectedAnimations);
-        }
-        return selectedSteps;
-    }
-
-    private static void appendSelectedAnimations(
-        List<SelectedStep> selectedSteps,
-        List<SelectedAnimationStep> animations
-    ) {
-        for (int index = 0; index < animations.size(); index++) {
-            SelectedAnimationStep selected = animations.get(index);
-            selectedSteps.add(new SelectedAnimationStep(
-                selected.animation(),
-                index + 1 < animations.size(),
-                selected.transitionTicks(),
-                selected.stepIndex(),
-                selected.repeatIndex()
-            ));
-        }
-    }
-
-    private static List<PlaybackTimeline.Segment> sequenceSegments(List<SelectedStep> steps) {
-        List<PlaybackTimeline.Segment> segments = new ArrayList<>();
-        boolean previousPose = false;
-        for (var step : steps) {
-            if (step instanceof SelectedEmptyStep empty) {
-                segments.add(new PlaybackTimeline.Segment(segments.size(), empty.stepIndex(), empty.repeatIndex(), PlaybackTimeline.Phase.EMPTY, 0, null, null));
-                previousPose = false;
-                continue;
-            }
-            if (step instanceof SelectedWaitStep wait) {
-                segments.add(new PlaybackTimeline.Segment(segments.size(), wait.stepIndex(), null, PlaybackTimeline.Phase.WAIT, 0, wait.ticks(), null));
-                continue;
-            }
-            var selected = (SelectedAnimationStep) step;
-            var animation = selected.animation();
-            var playback = animation.model().settings().playback();
-            if (previousPose && selected.transitionTicks() > 0) addSequenceSegment(segments, selected, PlaybackTimeline.Phase.TRANSITION, selected.transitionTicks());
-            Integer startDelayTicks = playback.startDelay() instanceof EmoteAnimation.ConstantValue constant ? (int) constant.value() : null;
-            if (startDelayTicks == null || startDelayTicks > 0) addSequenceSegment(segments, selected, PlaybackTimeline.Phase.START_DELAY, startDelayTicks);
-            addSequenceSegment(segments, selected, PlaybackTimeline.Phase.ANIMATION, animation.model().clip().clock() == null ? animation.model().clip().durationTicks() : null);
-            if (selected.loopDelayAfter() && playback.mode() == EmoteAnimation.PlaybackMode.LOOP) {
-                Integer delay = playback.loopDelay() instanceof EmoteAnimation.ConstantValue constant ? (int) constant.value() : null;
-                if (delay == null || delay > 0) addSequenceSegment(segments, selected, PlaybackTimeline.Phase.LOOP_DELAY, delay);
-            }
-            previousPose = true;
-        }
-        if (segments.isEmpty()) segments.add(new PlaybackTimeline.Segment(0, null, null, PlaybackTimeline.Phase.WAIT, 0, 1, null));
-        return List.copyOf(segments);
-    }
-
-    private static void addSequenceSegment(List<PlaybackTimeline.Segment> segments, SelectedAnimationStep selected, PlaybackTimeline.Phase phase, @Nullable Integer length) {
-        segments.add(new PlaybackTimeline.Segment(segments.size(), selected.stepIndex(), selected.repeatIndex(), phase, 0, length, phase == PlaybackTimeline.Phase.ANIMATION || phase == PlaybackTimeline.Phase.TRANSITION ? selected.animation().model().id() : null));
-    }
-
-    private PlaybackTimeline animationTimeline() {
-        var playback = this.model.settings().playback();
-        var mode = playback.mode();
-        boolean loops = mode == EmoteAnimation.PlaybackMode.LOOP || mode == EmoteAnimation.PlaybackMode.SERVER_SYNC;
-        Integer loopDelay = null;
-        if (this.phase == PlaybackPhase.LOOP_DELAY) {
-            loopDelay = this.loopDelayTicks;
-        } else if (playback.loopDelay() instanceof EmoteAnimation.ConstantValue constant) {
-            loopDelay = (int) constant.value();
-        }
-        List<PlaybackTimeline.Segment> segments = new ArrayList<>();
-        if (this.startDelayTicks > 0) segments.add(new PlaybackTimeline.Segment(0, null, null, PlaybackTimeline.Phase.START_DELAY, 0, this.startDelayTicks, null));
-        Integer end = this.animationEndTick;
-        segments.add(new PlaybackTimeline.Segment(segments.size(), null, null, PlaybackTimeline.Phase.ANIMATION, this.animationStartTick, end, this.model.id()));
-        if (loops && (loopDelay == null || loopDelay > 0)) {
-            segments.add(new PlaybackTimeline.Segment(segments.size(), null, null, PlaybackTimeline.Phase.LOOP_DELAY, end, end == null || loopDelay == null ? null : end + loopDelay, null));
-        } else if (mode == EmoteAnimation.PlaybackMode.HOLD) {
-            segments.add(new PlaybackTimeline.Segment(segments.size(), null, null, PlaybackTimeline.Phase.HOLD, end, null, this.model.id()));
-        }
-        return new PlaybackTimeline(this.model.id(), mode == EmoteAnimation.PlaybackMode.ONCE ? end : null, mode,
-            loops ? Math.addExact(this.startDelayTicks, playback.loopStartTick()) : 0, segments);
-    }
-
-    private List<EventOccurrence> timelineEvents(int previousAnimationTick, int animationTick) {
-        if (previousAnimationTick == animationTick) return List.of();
-        boolean forward = animationTick > previousAnimationTick;
-        Comparator<EmoteAnimation.TimelineEvent> order = Comparator.comparingDouble(EmoteAnimation.TimelineEvent::tick);
-        return this.model.clip().events().timeline().stream()
-            .filter(event -> forward ? event.tick() > previousAnimationTick && event.tick() <= animationTick && event.direction() != EmoteAnimation.Direction.BACKWARD
-                : event.tick() >= animationTick && event.tick() < previousAnimationTick && event.direction() != EmoteAnimation.Direction.FORWARD)
-            .sorted(forward ? order : order.reversed())
-            .map(event -> new EventOccurrence(event.event(), this.model.id(), event.tick(), false, this.preparingFrame.view())).toList();
-    }
-
-    private List<EventOccurrence> timelineEventsAt(int animationTick) {
-        return this.model.clip().events().timeline().stream()
-            .filter(event -> event.tick() == animationTick && event.direction() != EmoteAnimation.Direction.BACKWARD)
-            .map(event -> new EventOccurrence(event.event(), this.model.id(), event.tick(), false, this.preparingFrame.view())).toList();
     }
 
     public record EventOccurrence(
@@ -1462,5 +1517,4 @@ public final class EmotePlayback {
     }
 
     private record SelectedEmptyStep(int stepIndex, int repeatIndex) implements SelectedStep {}
-
 }

@@ -11,6 +11,11 @@ import java.util.Set;
 import java.util.function.ToDoubleFunction;
 
 public final class MolangQueries {
+    static final double MOVEMENT_EPSILON_SQUARED = 1.0E-10D;
+
+    private MolangQueries() {
+    }
+
     public static MolangQuerySource forEntity(Entity entity) {
         return (session, queries) -> applyEntity(entity, session, queries);
     }
@@ -18,7 +23,9 @@ public final class MolangQueries {
     static void applyEntity(@Nullable Entity entity, MolangEngine.Session session, Set<String> queries) {
         setSpatialQueries(session, entity != null && queries.contains("position") ? entity.position() : Vec3.ZERO,
             entity != null && (queries.contains("position_delta") || queries.contains("movement_direction")) ? entity.getDeltaMovement() : Vec3.ZERO, queries);
-        float yaw = entity != null && (queries.contains("body_y_rotation") || queries.contains("head_y_rotation") || queries.contains("eye_target_y_rotation")) ? entity.getYRot() : 0;
+        float yaw = entity != null
+            && (queries.contains("body_y_rotation") || queries.contains("head_y_rotation") || queries.contains("eye_target_y_rotation"))
+            ? entity.getYRot() : 0;
         for (String query : queries) {
             switch (query) {
                 case "is_emoting" -> session.setQuery(query, entity != null ? 1 : 0);
@@ -50,11 +57,6 @@ public final class MolangQueries {
         );
         if (queries.contains("scoreboard")) setScoreboardQuery(session, objective -> 0.0D);
     }
-    static final double MOVEMENT_EPSILON_SQUARED = 1.0E-10D;
-
-    private MolangQueries() {
-    }
-
     static void setScoreboardQuery(MolangEngine.Session session, ToDoubleFunction<String> scoreLookup) {
         session.setQueryFunction("scoreboard", arguments -> NumberValue.of(scoreLookup.applyAsDouble(arguments.string(0))));
     }

@@ -95,11 +95,11 @@ public class WheelScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        long now = System.nanoTime();
-        updateHoveredSlot(mouseX, mouseY, now);
+        long nowNanos = System.nanoTime();
+        updateHoveredSlot(mouseX, mouseY, nowNanos);
         EmoteSummary hoveredEmote = emoteAt(this.wheel.selected());
 
-        WheelRenderer.draw(graphics, this.font, this.wheel, this.pageEmotes, now, false);
+        WheelRenderer.draw(graphics, this.font, this.wheel, this.pageEmotes, nowNanos, false);
         drawTitle(graphics, hoveredEmote);
         drawCenter(graphics);
         drawFooter(graphics, hoveredEmote);
@@ -182,8 +182,8 @@ public class WheelScreen extends Screen {
         }
 
         setPage(nextPage);
-        long now = System.nanoTime();
-        this.wheel.select(playableHoveredSlotAt(mouseX, mouseY, now), now);
+        long nowNanos = System.nanoTime();
+        this.wheel.select(playableHoveredSlotAt(mouseX, mouseY, nowNanos), nowNanos);
         playWheelClick();
     }
 
@@ -224,18 +224,19 @@ public class WheelScreen extends Screen {
         if (hoveredEmote != null && !hoveredEmote.description().isBlank()) {
             int descriptionWidth = Math.min(280, footerWidth);
             Component description = Component.literal(hoveredEmote.description());
-            List<FormattedCharSequence> lines = this.font.split(description, descriptionWidth);
-            int lineSpacing = this.font.lineHeight + 2;
-            int descriptionHeight = Math.max(1, this.height - footerTop - 4);
-            float scale = Math.min(1.0F, (float) descriptionHeight / Math.max(1, lines.size() * lineSpacing));
-            if (scale < 1.0F) {
-                lines = this.font.split(description, (int) (descriptionWidth / scale));
+            List<FormattedCharSequence> descriptionLines = this.font.split(description, descriptionWidth);
+            int descriptionLineSpacing = this.font.lineHeight + 2;
+            int availableDescriptionHeight = Math.max(1, this.height - footerTop - 4);
+            float descriptionScale = Math.min(1.0F,
+                (float) availableDescriptionHeight / Math.max(1, descriptionLines.size() * descriptionLineSpacing));
+            if (descriptionScale < 1.0F) {
+                descriptionLines = this.font.split(description, (int) (descriptionWidth / descriptionScale));
             }
-            int x = this.wheel.centerX - descriptionWidth / 2;
+            int descriptionX = this.wheel.centerX - descriptionWidth / 2;
             Matrix3x2fStack pose = graphics.pose();
-            pose.pushMatrix().translate(x, footerTop).scale(scale);
-            for (int i = 0; i < lines.size(); i++) {
-                graphics.text(this.font, lines.get(i), 0, i * lineSpacing, BODY_COLOR, true);
+            pose.pushMatrix().translate(descriptionX, footerTop).scale(descriptionScale);
+            for (int lineIndex = 0; lineIndex < descriptionLines.size(); lineIndex++) {
+                graphics.text(this.font, descriptionLines.get(lineIndex), 0, lineIndex * descriptionLineSpacing, BODY_COLOR, true);
             }
             pose.popMatrix();
             return;
@@ -265,15 +266,15 @@ public class WheelScreen extends Screen {
         return slot >= 0 && slot < this.pageEmotes.size() ? this.pageEmotes.get(slot) : null;
     }
 
-    private void updateHoveredSlot(double mouseX, double mouseY, long now) {
-        int slot = playableHoveredSlotAt(mouseX, mouseY, now);
-        if (this.wheel.select(slot, now) && slot >= 0) {
+    private void updateHoveredSlot(double mouseX, double mouseY, long nowNanos) {
+        int slot = playableHoveredSlotAt(mouseX, mouseY, nowNanos);
+        if (this.wheel.select(slot, nowNanos) && slot >= 0) {
             playWheelClick();
         }
     }
 
-    private int playableHoveredSlotAt(double mouseX, double mouseY, long now) {
-        int slot = this.wheel.hoveredSlotAt(mouseX, mouseY, now);
+    private int playableHoveredSlotAt(double mouseX, double mouseY, long nowNanos) {
+        int slot = this.wheel.hoveredSlotAt(mouseX, mouseY, nowNanos);
         return emoteAt(slot) == null ? -1 : slot;
     }
 

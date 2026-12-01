@@ -2,6 +2,7 @@ package io.github.hanhy06.emote.api;
 
 import java.util.Objects;
 
+/** Player-facing behavior and interruption rules for an emote. */
 public record EmotePlayerBehavior(boolean hidden, boolean autoThirdPerson, StopConditions stopConditions) {
     public EmotePlayerBehavior {
         Objects.requireNonNull(stopConditions, "stopConditions");
@@ -11,6 +12,10 @@ public record EmotePlayerBehavior(boolean hidden, boolean autoThirdPerson, StopC
         return new EmotePlayerBehavior(true, true, StopConditions.createDefault());
     }
 
+    /**
+     * Conditions that can interrupt player-bound playback.
+     * @param movementDistance horizontal distance threshold in blocks; zero disables movement interruption, and playback stops only when the distance exceeds a positive threshold
+     */
     public record StopConditions(
         double movementDistance,
         boolean jump,

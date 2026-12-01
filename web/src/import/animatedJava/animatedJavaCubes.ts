@@ -30,13 +30,13 @@ export function importAnimatedJavaCubes(project: AjProject, sourceStem: string, 
   const projectPath = sanitizeResourcePath(project.name?.trim() || sourceStem, "model");
   const bones: BoneEntry[] = [];
   const bonesByUuid = new Map<string, BoneEntry>();
-  const ids = new Set(["scene", ...[...graph.groups.keys()].map((uuid) => `group:${uuid}`),
+  const usedNodeIds = new Set(["scene", ...[...graph.groups.keys()].map((uuid) => `group:${uuid}`),
     ...project.elements.filter((element) => element.type !== "cube" && element.type !== "locator").map((element) => element.uuid)]);
   for (const [uuid, group] of graph.groups) {
     const base = sanitizeResourcePath(group.name, "bone").replaceAll("/", "_");
     let id = base;
-    for (let suffix = 2; ids.has(id); suffix++) id = `${base}_${suffix}`;
-    ids.add(id);
+    for (let suffix = 2; usedNodeIds.has(id); suffix++) id = `${base}_${suffix}`;
+    usedNodeIds.add(id);
     const parentId = graph.groupParents.get(uuid);
     const bone: BoneEntry = { id, uuid, group, parent: parentId ? bonesByUuid.get(parentId) : undefined, cubes: [], locators: [], nodes: [] };
     bones.push(bone);
@@ -67,27 +67,36 @@ export function importAnimatedJavaCubes(project: AjProject, sourceStem: string, 
       bindNode(bone.uuid, bone.id);
     }
     for (const [index, cube] of cubes.entries()) {
-      const id = index === 0 ? bone.id : uniqueCubeNodeId(bone, cube, index, ids);
+      const id = index === 0 ? bone.id : uniqueCubeNodeId(bone, cube, index, usedNodeIds);
       const inflate = cube.inflate ?? 0;
-      const bounds = { from: cube.from.map((value, axis) => value - bone.group.origin[axis] - inflate), to: cube.to.map((value, axis) => value - bone.group.origin[axis] + inflate) };
+      const boneLocalBoundsPixels = {
+        from: cube.from.map((value, axis) => value - bone.group.origin[axis] - inflate),
+        to: cube.to.map((value, axis) => value - bone.group.origin[axis] + inflate),
+      };
       const hiddenAccessory = isHiddenAccessoryBone(bone);
-      let conversion = hiddenAccessory ? undefined : cubePlayerHeadMatrix(cube, bone, bounds);
-      if (!hiddenAccessory && !conversion) throw new ConversionError("invalid_animated_java_cube", `Cube ${cube.name ?? cube.uuid} cannot be fitted to a player head.`, cube.uuid);
+      let skinFittingMatrix = hiddenAccessory ? undefined : cubePlayerHeadMatrix(cube, bone, boneLocalBoundsPixels);
+      if (!hiddenAccessory && !skinFittingMatrix) throw new ConversionError("invalid_animated_java_cube", `Cube ${cube.name ?? cube.uuid} cannot be fitted to a player head.`, cube.uuid);
       const rotation = cube.rotation ?? [0, 0, 0];
-      const origin = (cube.origin ?? bone.group.origin).map((value, axis) => (value - bone.group.origin[axis]) / 16);
-      const cubeMatrix = rotation.every((value) => Math.abs(value) <= 1e-7) ? new Matrix4()
-        : composeDegreesTransform(origin, rotation, [1, 1, 1]).multiply(new Matrix4().makeTranslation(-origin[0], -origin[1], -origin[2]));
-      bone.nodes.push({ id, localMatrix: cubeMatrix });
+      const localPivotBlocks = (cube.origin ?? bone.group.origin).map((value, axis) => (value - bone.group.origin[axis]) / 16);
+      const cubeLocalMatrix = rotation.every((value) => Math.abs(value) <= 1e-7) ? new Matrix4()
+        : composeDegreesTransform(localPivotBlocks, rotation, [1, 1, 1])
+          .multiply(new Matrix4().makeTranslation(-localPivotBlocks[0], -localPivotBlocks[1], -localPivotBlocks[2]));
+      bone.nodes.push({ id, localMatrix: cubeLocalMatrix });
       const modelPath = `${projectPath}/${id}`;
       const modelGeometry = writeCubeResources(cube, bone.group.origin, project.resolution, textures, namespace, modelPath, resources);
-      if (modelGeometry && conversion) conversion = matrix4ToRowMajor(modelGeometry.clone().invert().multiply(new Matrix4().fromArray(conversion).transpose()), `Cube ${cube.uuid} skin fitting`);
+      if (modelGeometry && skinFittingMatrix) {
+        skinFittingMatrix = matrix4ToRowMajor(
+          modelGeometry.clone().invert().multiply(new Matrix4().fromArray(skinFittingMatrix).transpose()),
+          `Cube ${cube.uuid} skin fitting`,
+        );
+      }
       const skin = hiddenAccessory ? undefined : skinAssignments.get(cube);
       nodes[id] = {
         binding: { sourceNodeId: sourceIds.get(cube)!, skinSceneId: skinSceneIds.get(bone.uuid)!, ...(skin ? { skinGroupId: `${skinSceneIds.get(bone.uuid)}:${skin.part}_${skin.order}` } : {}) },
         type: "item_display",
         visible: true, displayContext: "none",
         itemStack: { id: "minecraft:paper", count: 1, components: [{ name: "minecraft:item_model", value: serializeSnbtString(`${namespace}:${modelPath}`) }] },
-        ...(conversion ? { playerHeadConversionMatrix: conversion } : {}), ...(skin ? { suggestedSkin: skin } : {}),
+        ...(skinFittingMatrix ? { playerHeadConversionMatrix: skinFittingMatrix } : {}), ...(skin ? { suggestedSkin: skin } : {}),
         ...(modelGeometry ? { modelGeometryMatrix: matrix4ToRowMajor(modelGeometry, `Cube ${cube.uuid} model geometry`) } : {}),
       };
       bindNode(bone.uuid, id);
@@ -97,8 +106,8 @@ export function importAnimatedJavaCubes(project: AjProject, sourceStem: string, 
       const name = sanitizeResourcePath(locator.name.trim() || `locator_${index + 1}`, `locator_${index + 1}`).replaceAll("/", "_");
       const base = `${bone.id}_${name}`;
       let id = base;
-      for (let suffix = 2; ids.has(id); suffix++) id = `${base}_${suffix}`;
-      ids.add(id);
+      for (let suffix = 2; usedNodeIds.has(id); suffix++) id = `${base}_${suffix}`;
+      usedNodeIds.add(id);
       const locatorMatrix = composeDegreesTransform(locator.position.map((value, axis) => (value - bone.group.origin[axis]) / 16), locator.rotation, [1, 1, 1]);
       bone.nodes.push({ id, localMatrix: locatorMatrix, ignoreInheritedScale: locator.ignore_inherited_scale, locatorName: locator.name });
       nodes[id] = { binding: { sourceNodeId: locator.uuid }, type: "anchor" };
@@ -110,11 +119,15 @@ export function importAnimatedJavaCubes(project: AjProject, sourceStem: string, 
 }
 
 export function writeReferencedAnimatedJavaCubeResources(cubes: AnimatedJavaCubes, resolution: AjProject["resolution"], references: ReadonlySet<string>): void {
-  const ids = new Set(cubes.bones.map((bone) => bone.id));
-  for (const bone of cubes.bones) for (const [index, cube] of bone.cubes.entries()) {
-    const id = index === 0 ? bone.id : uniqueCubeNodeId(bone, cube, index, ids);
-    const modelPath = `${cubes.projectPath}/${id}`;
-    const path = itemModelResourcePath(cubes.namespace, modelPath);
-    if (references.has(path) && !cubes.resources.has(path)) writeCubeResources(cube, bone.group.origin, resolution, cubes.textures, cubes.namespace, modelPath, cubes.resources);
+  const usedNodeIds = new Set(cubes.bones.map((bone) => bone.id));
+  for (const bone of cubes.bones) {
+    for (const [index, cube] of bone.cubes.entries()) {
+      const id = index === 0 ? bone.id : uniqueCubeNodeId(bone, cube, index, usedNodeIds);
+      const modelPath = `${cubes.projectPath}/${id}`;
+      const path = itemModelResourcePath(cubes.namespace, modelPath);
+      if (references.has(path) && !cubes.resources.has(path)) {
+        writeCubeResources(cube, bone.group.origin, resolution, cubes.textures, cubes.namespace, modelPath, cubes.resources);
+      }
+    }
   }
 }

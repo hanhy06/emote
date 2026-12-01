@@ -22,10 +22,16 @@ import java.util.function.Supplier;
 public final class PlaybackSession implements EmotePlayback.LifecycleListener {
     private final PlaybackEngine engine;
     private final PlaybackEngine.Lifecycle lifecycle;
-    private PlaybackEngine.Lifecycle stateListener;
     private final EmoteInfo emoteInfo;
     private final View view = new View();
     private final UUID sessionId;
+    private final ResourceKey<Level> levelKey;
+    private final PlaybackScene scene;
+    private final EmotePlayback playback;
+    private final Map<String, Entity> actors;
+    private final boolean markerPlayback;
+
+    private PlaybackEngine.Lifecycle stateListener;
     private List<Context> callbackContexts = List.of();
     private List<Context> animationCallbackContexts = List.of();
     private Map<PreparedAnimation, List<CallbackRegistry.Binding>> animationBindings = Map.of();
@@ -41,13 +47,10 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
     private EmotePlayback.@Nullable PoseView appliedPose;
     private EmotePlayback.@Nullable Frame frame;
     private @Nullable RuntimeException frameError;
-    private boolean firstFrame, frameApplied, apiStarted;
+    private boolean firstFrame;
+    private boolean frameApplied;
+    private boolean apiStarted;
     private PlaybackPlacement.Mode appliedPlacementMode;
-    private final ResourceKey<Level> levelKey;
-    private final PlaybackScene scene;
-    private final EmotePlayback playback;
-    private final Map<String, Entity> actors;
-    private final boolean markerPlayback;
     private PlaybackPlacement.Mode placementMode;
 
     public PlaybackSession(
@@ -84,6 +87,22 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
 
     public Playback view() { return this.view; }
     boolean markerPlayback() { return this.markerPlayback; }
+
+    public ResourceKey<Level> levelKey() {
+        return this.levelKey;
+    }
+
+    public String emoteId() {
+        return this.emoteInfo.id().toString();
+    }
+
+    public PlaybackScene scene() {
+        return this.scene;
+    }
+
+    public EmotePlayback playback() {
+        return this.playback;
+    }
 
     private PlaybackPlacement placement(EmotePlayback.@Nullable PoseView pose) {
         return new PlaybackPlacement(this.appliedPlacementMode, pose == null ? this.scene.root().position() : pose.root().position(),
@@ -135,10 +154,14 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
     }
 
     private boolean queueAnimationSeek(int animationTick, EmotePlayback.@Nullable PoseView pose) {
-        if (this.state != PlaybackState.RUNNING || pose == null || pose.cursor().phase() != PlaybackTimeline.Phase.ANIMATION || !this.playback.canSeek()) return false;
-        if (animationTick < 0 || animationTick > this.playback.animationDurationTicks(pose.cursor())) throw new IllegalArgumentException("Tick is outside the animation");
-        int segment = pose.cursor().segmentIndex();
-        this.pendingSeek = () -> this.playback.cursor().segmentIndex() == segment ? this.playback.prepareSeekAnimation(animationTick) : null;
+        if (this.state != PlaybackState.RUNNING || pose == null
+            || pose.cursor().phase() != PlaybackTimeline.Phase.ANIMATION || !this.playback.canSeek()) return false;
+        if (animationTick < 0 || animationTick > this.playback.animationDurationTicks(pose.cursor())) {
+            throw new IllegalArgumentException("Tick is outside the animation");
+        }
+        int segmentIndex = pose.cursor().segmentIndex();
+        this.pendingSeek = () -> this.playback.cursor().segmentIndex() == segmentIndex
+            ? this.playback.prepareSeekAnimation(animationTick) : null;
         return true;
     }
 
@@ -158,7 +181,10 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
         try {
             PlaybackStopReason reason = this.lifecycle.beforeTick(this);
             if (!isActive()) return false;
-            if (reason != null) { this.engine.stop(this, reason); return false; }
+            if (reason != null) {
+                this.engine.stop(this, reason);
+                return false;
+            }
             PlaybackPlacement requested = this.pendingPlacement;
             this.pendingPlacement = null;
             if (requested != null) this.placementMode = requested.mode();
@@ -193,8 +219,11 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
     }
 
     void calculateFrame() {
-        try { this.frame.calculate(); }
-        catch (RuntimeException exception) { this.frameError = exception; }
+        try {
+            this.frame.calculate();
+        } catch (RuntimeException exception) {
+            this.frameError = exception;
+        }
     }
 
     void failFrame(RuntimeException exception) { this.frameError = exception; }
@@ -230,6 +259,7 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
         }
     }
 
+    // Callbacks and events run only after applyFrame commits the scene and updates the applied pose.
     void dispatchFrame() {
         if (this.frame == null || !this.frameApplied || !isActive()) return;
         try {
@@ -251,7 +281,9 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
         } catch (RuntimeException exception) {
             EmoteMod.LOGGER.warn("Failed to dispatch emote {}", emoteId(), exception);
             this.engine.stop(this, PlaybackStopReason.ERROR);
-        } finally { this.frame = null; }
+        } finally {
+            this.frame = null;
+        }
     }
 
     private void stopPlayback(PlaybackStopReason reason) {
@@ -322,7 +354,9 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
         try {
             for (String id : this.scene.nodes().keySet()) this.scene.setVisible(id, false);
             this.lifecycle.onClosing(this);
-        } catch (RuntimeException exception) { EmoteMod.LOGGER.warn("Failed to close emote {}", emoteId(), exception); }
+        } catch (RuntimeException exception) {
+            EmoteMod.LOGGER.warn("Failed to close emote {}", emoteId(), exception);
+        }
     }
 
     private void closeCallbacks() {
@@ -342,27 +376,39 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
             context.dispatch(context.binding.callbacks()::onClose);
         } catch (RuntimeException exception) {
             EmoteMod.LOGGER.warn("Emote close callback failed for {}", this.emoteInfo.id(), exception);
-        } finally { context.userState = null; }
+        } finally {
+            context.userState = null;
+        }
     }
 
     void finishClose() {
         PlaybackStopReason reason = Objects.requireNonNull(this.stopReason);
         try {
             discardFrame();
-            try { stopPlayback(reason); }
-            catch (RuntimeException exception) { EmoteMod.LOGGER.warn("Failed to run stop events for emote {}", emoteId(), exception); }
+            try {
+                stopPlayback(reason);
+            } catch (RuntimeException exception) {
+                EmoteMod.LOGGER.warn("Failed to run stop events for emote {}", emoteId(), exception);
+            }
             closeCallbacks();
         } finally {
-            try { this.lifecycle.onStopped(this, reason); }
-            catch (RuntimeException exception) { EmoteMod.LOGGER.warn("Failed to notify emote {} stopped", emoteId(), exception); }
-            finally {
+            try {
+                this.lifecycle.onStopped(this, reason);
+            } catch (RuntimeException exception) {
+                EmoteMod.LOGGER.warn("Failed to notify emote {} stopped", emoteId(), exception);
+            } finally {
                 try {
                     if (this.apiStarted) {
-                        try { this.stateListener.onStopped(this, reason); }
-                        catch (RuntimeException exception) { EmoteMod.LOGGER.warn("Failed to notify emote {} API stop", emoteId(), exception); }
+                        try {
+                            this.stateListener.onStopped(this, reason);
+                        } catch (RuntimeException exception) {
+                            EmoteMod.LOGGER.warn("Failed to notify emote {} API stop", emoteId(), exception);
+                        }
                     }
                     this.scene.close();
-                } finally { this.state = PlaybackState.CLOSED; }
+                } finally {
+                    this.state = PlaybackState.CLOSED;
+                }
             }
         }
     }
@@ -382,16 +428,56 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
             requireServerThread();
             return Objects.requireNonNull(getServer().getLevel(PlaybackSession.this.levelKey), "Playback level unavailable.");
         }
-        public PlaybackState getState() { requireServerThread(); return PlaybackSession.this.state; }
-        public boolean isActive() { requireServerThread(); return PlaybackSession.this.isActive(); }
-        public long getElapsedTicks() { requireServerThread(); return PlaybackSession.this.elapsedTicks; }
-        public @Nullable Integer getTimelineTick() { requireServerThread(); var pose = pose(); return pose == null ? null : pose.timelineTick(); }
-        public @Nullable PlaybackCursor getCursor() { requireServerThread(); var pose = pose(); return pose == null ? null : pose.cursor(); }
-        public @Nullable Integer getAnimationTick() { var cursor = getCursor(); return cursor == null ? null : cursor.animationTick(); }
-        public @Nullable PlaybackTimeline getTimeline() { requireServerThread(); var pose = pose(); return pose == null ? null : pose.timeline(); }
-        public PlaybackPlacement getPlacement() { requireServerThread(); return placement(pose()); }
+
+        public PlaybackState getState() {
+            requireServerThread();
+            return PlaybackSession.this.state;
+        }
+
+        public boolean isActive() {
+            requireServerThread();
+            return PlaybackSession.this.isActive();
+        }
+
+        public long getElapsedTicks() {
+            requireServerThread();
+            return PlaybackSession.this.elapsedTicks;
+        }
+
+        public @Nullable Integer getTimelineTick() {
+            requireServerThread();
+            var pose = pose();
+            return pose == null ? null : pose.timelineTick();
+        }
+
+        public @Nullable PlaybackCursor getCursor() {
+            requireServerThread();
+            var pose = pose();
+            return pose == null ? null : pose.cursor();
+        }
+
+        public @Nullable Integer getAnimationTick() {
+            var cursor = getCursor();
+            return cursor == null ? null : cursor.animationTick();
+        }
+
+        public @Nullable PlaybackTimeline getTimeline() {
+            requireServerThread();
+            var pose = pose();
+            return pose == null ? null : pose.timeline();
+        }
+
+        public PlaybackPlacement getPlacement() {
+            requireServerThread();
+            return placement(pose());
+        }
+
         public Vec3 getRootPosition() { return getPlacement().position(); }
-        public Optional<PlaybackStopReason> getStopReason() { requireServerThread(); return Optional.ofNullable(PlaybackSession.this.stopReason); }
+        public Optional<PlaybackStopReason> getStopReason() {
+            requireServerThread();
+            return Optional.ofNullable(PlaybackSession.this.stopReason);
+        }
+
         public Optional<Entity> getActor() { return getActor("actor"); }
 
         public Optional<Entity> getActor(String name) {
@@ -414,13 +500,27 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
             requireServerThread();
             return PlaybackSession.this.engine.stop(PlaybackSession.this, Objects.requireNonNull(reason, "reason")) != null;
         }
-        public boolean seekTimeline(int timelineTick) { requireServerThread(); return PlaybackSession.this.seekTimeline(timelineTick); }
-        public boolean seekAnimation(int animationTick) { requireServerThread(); return PlaybackSession.this.queueAnimationSeek(animationTick, pose()); }
-        public boolean seekStep(int stepIndex, int repeatIndex, int animationTick) { requireServerThread(); return PlaybackSession.this.seekStep(stepIndex, repeatIndex, animationTick); }
+
+        public boolean seekTimeline(int timelineTick) {
+            requireServerThread();
+            return PlaybackSession.this.seekTimeline(timelineTick);
+        }
+
+        public boolean seekAnimation(int animationTick) {
+            requireServerThread();
+            return PlaybackSession.this.queueAnimationSeek(animationTick, pose());
+        }
+
+        public boolean seekStep(int stepIndex, int repeatIndex, int animationTick) {
+            requireServerThread();
+            return PlaybackSession.this.seekStep(stepIndex, repeatIndex, animationTick);
+        }
+
         public boolean setPlacement(PlaybackPlacement placement) {
             requireServerThread();
             return PlaybackSession.this.setPlacement(Objects.requireNonNull(placement, "placement"));
         }
+
         public PlaybackInfo snapshot() {
             requireServerThread();
             var pose = pose();
@@ -455,31 +555,33 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
         private void dispatch(Consumer<PlaybackContext> callback) {
             boolean previous = this.dispatching;
             this.dispatching = true;
-            try { callback.accept(this); }
-            finally { this.dispatching = previous; }
+            try {
+                callback.accept(this);
+            } finally {
+                this.dispatching = previous;
+            }
         }
 
         public String getPayload() { return this.binding.payload(); }
         public Identifier getScopeEmoteId() { return this.scopeEmoteId; }
-        public long getScopeElapsedTicks() { requireServerThread(); return (this.endTick == null ? PlaybackSession.this.elapsedTicks : this.endTick) - this.startTick; }
-        public Optional<PlaybackStopReason> getCloseReason() { requireServerThread(); return Optional.ofNullable(this.closeReason); }
-        public @Nullable Object getUserState() { requireServerThread(); return this.userState; }
-        public void setUserState(@Nullable Object state) { requireServerThread(); this.userState = state; }
-    }
+        public long getScopeElapsedTicks() {
+            requireServerThread();
+            return (this.endTick == null ? PlaybackSession.this.elapsedTicks : this.endTick) - this.startTick;
+        }
 
-    public ResourceKey<Level> levelKey() {
-        return this.levelKey;
-    }
+        public Optional<PlaybackStopReason> getCloseReason() {
+            requireServerThread();
+            return Optional.ofNullable(this.closeReason);
+        }
 
-    public String emoteId() {
-        return this.emoteInfo.id().toString();
-    }
+        public @Nullable Object getUserState() {
+            requireServerThread();
+            return this.userState;
+        }
 
-    public PlaybackScene scene() {
-        return this.scene;
-    }
-
-    public EmotePlayback playback() {
-        return this.playback;
+        public void setUserState(@Nullable Object state) {
+            requireServerThread();
+            this.userState = state;
+        }
     }
 }

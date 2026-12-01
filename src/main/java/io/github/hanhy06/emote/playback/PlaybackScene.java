@@ -23,6 +23,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentUtils;
 import net.minecraft.network.chat.ResolutionContext;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.util.Mth;
@@ -44,14 +45,21 @@ import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Predicate;
 
 public final class PlaybackScene implements EmotePlayback.PoseTarget {
+    private static final String SKIN_PROFILE_NAME = "emote";
+    private static final int RESPONSIVE_INTERPOLATION_TICKS = 1;
+    private static final int VIEW_ROTATION_INTERPOLATION_TICKS = 3;
+    private static final float TRANSFORM_UPDATE_EPSILON = 1e-5F;
+
     private final ServerLevel level;
     private final PreparedEmote emote;
     private final VirtualDisplayTracker displays;
-    private RootTransform root;
     private final Map<String, NodeInstance> nodes;
     private final List<AttachmentInstance> displayAttachments;
+
+    private RootTransform root;
     private Map<String, Map<PlayerSkinRegion, String>> skins = Map.of();
     private @Nullable Map<PlayerSkinRegion, String> appliedSkin;
     private @Nullable String skinAnimationId;
@@ -59,6 +67,7 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     private RootTransform preparedRoot;
     private float preparedViewYaw;
     private Placement preparedPlacement;
+    private Predicate<ServerPlayer> viewerFilter = _ -> true;
 
     private PlaybackScene(ServerLevel level, RootTransform root, PreparedEmote emote, VirtualDisplayTracker displays,
                           Map<String, NodeInstance> nodes) {
@@ -78,7 +87,10 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     public float viewYaw() { return this.viewYaw; }
     ServerLevel level() { return this.level; }
     List<AttachmentInstance> displayAttachments() { return this.displayAttachments; }
+    public void setViewerFilter(Predicate<ServerPlayer> filter) { this.viewerFilter = Objects.requireNonNull(filter); }
+    boolean isVisibleTo(ServerPlayer player) { return this.viewerFilter.test(player); }
 
+    // Stage the next root placement here; applyPlacement mutates display entities after frame calculation.
     public void preparePlacement(RootTransform placement, float rotationDeadzone) {
         this.preparedRoot = new RootTransform(placement.position(), this.root.yaw(), this.root.rotationMatrix());
         float difference = Mth.wrapDegrees(placement.yaw() - this.viewYaw);
@@ -206,11 +218,6 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
         PropertyMap properties = new PropertyMap(ImmutableMultimap.of("textures", new Property("textures", textureValue)));
         return ResolvableProfile.createResolved(new GameProfile(profileId, SKIN_PROFILE_NAME, properties));
     }
-
-    private static final String SKIN_PROFILE_NAME = "emote";
-    private static final int RESPONSIVE_INTERPOLATION_TICKS = 1;
-    private static final int VIEW_ROTATION_INTERPOLATION_TICKS = 3;
-    private static final float TRANSFORM_UPDATE_EPSILON = 1e-5F;
 
     public static PlaybackScene create(ServerLevel level, RootTransform root, PreparedEmote emote, VirtualDisplayTracker displays) {
         LinkedHashMap<String, NodeInstance> instances = new LinkedHashMap<>();

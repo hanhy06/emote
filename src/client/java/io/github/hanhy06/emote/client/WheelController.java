@@ -44,15 +44,6 @@ public class WheelController {
         ClientTickEvents.END_CLIENT_TICK.register(client -> tickBinding(client, keyMapping));
     }
 
-    private void openWheel(Minecraft client, LocalPlayer player, KeyMapping keyMapping) {
-        if (!this.syncedFromServer) {
-            player.connection.sendUnattendedCommand(MENU_FALLBACK_COMMAND, null);
-            return;
-        }
-
-        client.setScreen(new WheelScreen(this, this.shortcutSettings.selectedSlots(), findInitialPageIndex(), keyMapping));
-    }
-
     public void play(EmoteSummary emoteSummary) {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player == null) {
@@ -71,6 +62,15 @@ public class WheelController {
         Minecraft.getInstance().setScreen(new WheelSearchScreen(this, this.shortcutSettings.allEmotes(), keyMapping));
     }
 
+    private void openWheel(Minecraft client, LocalPlayer player, KeyMapping keyMapping) {
+        if (!this.syncedFromServer) {
+            player.connection.sendUnattendedCommand(MENU_FALLBACK_COMMAND, null);
+            return;
+        }
+
+        client.setScreen(new WheelScreen(this, this.shortcutSettings.selectedSlots(), findInitialPageIndex(), keyMapping));
+    }
+
     private void tickBinding(Minecraft client, KeyMapping keyMapping) {
         LocalPlayer player = client.player;
         if (client.screen != null || player == null) {
@@ -87,8 +87,8 @@ public class WheelController {
             return 0;
         }
 
-        int slot = this.shortcutSettings.slotIds().indexOf(this.lastSelectedId);
-        return Math.max(0, slot) / WheelGeometry.SLOT_COUNT;
+        int slotIndex = this.shortcutSettings.slotIds().indexOf(this.lastSelectedId);
+        return Math.max(0, slotIndex) / WheelGeometry.SLOT_COUNT;
     }
 
     private static String findServerKey(Minecraft client) {

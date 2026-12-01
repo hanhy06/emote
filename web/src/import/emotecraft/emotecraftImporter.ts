@@ -36,9 +36,13 @@ export function importEmotecraftFile(file: EmotecraftFile, sourceName: string): 
       diagnostics.push({ severity: "warning", code: "emotecraft_effect_ignored", message: `${name} at ${particle.tick}t: an effect without a resource identifier was omitted.`, sourcePath });
       continue;
     }
-    const node = particle.locator.trim() ? Object.entries(ir.nodes).find(([, node]) => node.source?.node_id === particle.locator.trim())?.[0] : undefined;
-    timeline.push({ time: `${particle.tick}t`, source: { type: "server" }, origin: node ? { type: "node", node } : { type: "root" }, action: { type: "commands", commands: [`particle ${particle.effect.trim()} ~ ~ ~`] } });
-    if (particle.locator.trim() && !node) diagnostics.push({ severity: "warning", code: "emotecraft_effect_origin_approximated", message: `${name} at ${particle.tick}t: effect locator could not be resolved; the root position is used. Review and edit the event.`, sourcePath });
+    const originNodeId = particle.locator.trim() ? Object.entries(ir.nodes).find(([, node]) => node.source?.node_id === particle.locator.trim())?.[0] : undefined;
+    timeline.push({
+      time: `${particle.tick}t`, source: { type: "server" },
+      origin: originNodeId ? { type: "node", node: originNodeId } : { type: "root" },
+      action: { type: "commands", commands: [`particle ${particle.effect.trim()} ~ ~ ~`] },
+    });
+    if (particle.locator.trim() && !originNodeId) diagnostics.push({ severity: "warning", code: "emotecraft_effect_origin_approximated", message: `${name} at ${particle.tick}t: effect locator could not be resolved; the root position is used. Review and edit the event.`, sourcePath });
     if (particle.script.trim()) diagnostics.push({ severity: "warning", code: "emotecraft_particle_script_ignored", message: `${name} at ${particle.tick}t: particle pre-effect script was omitted. Review and edit the event.`, sourcePath });
   }
   for (const [index, instruction] of effects.instructions.entries()) {
@@ -54,14 +58,19 @@ export function importEmotecraftFile(file: EmotecraftFile, sourceName: string): 
   ir.animation.duration = formatMinecraftTime(durationTicks);
   const song = file.song ? convertEmotecraftSong(file.song, durationTicks) : { events: [], diagnostics: [] };
   diagnostics.push(...song.diagnostics);
-  ir.animation.events = { start: [], timeline: [...timeline, ...song.events].sort((first, second) => parseAnimationSeconds(first.time) - parseAnimationSeconds(second.time)), loop: [], stop: [] };
-  ir.metadata = { name, description: file.metadata.description?.trim() || `${name} emote.`,
-    ...(file.metadata.author ? { author: file.metadata.author } : {}), ...(file.metadata.badges.length ? { badges: file.metadata.badges } : {}) };
+  ir.animation.events = {
+    start: [], timeline: [...timeline, ...song.events].sort((first, second) => parseAnimationSeconds(first.time) - parseAnimationSeconds(second.time)),
+    loop: [], stop: [],
+  };
+  ir.metadata = {
+    name, description: file.metadata.description?.trim() || `${name} emote.`,
+    ...(file.metadata.author ? { author: file.metadata.author } : {}), ...(file.metadata.badges.length ? { badges: file.metadata.badges } : {}),
+  };
   if (file.icon) diagnostics.push({ severity: "warning", code: "emotecraft_icon_ignored", message: "Embedded icon is outside the animation output contract." });
   return {
     source: "emotecraft_binary", sourceName, suggestedMetadata: ir.metadata,
     suggestedNamespace: sanitizeNamespace(name), suggestedRotationDeadzone: 0, nodeHints: importedNodeHints(nodes),
-    animations: [{ ir, id: sanitizeResourcePath(name, "emotecraft_emote"), name, suggestedMetadata: ir.metadata,
-    }], diagnostics, resources: new Map(),
+    animations: [{ ir, id: sanitizeResourcePath(name, "emotecraft_emote"), name, suggestedMetadata: ir.metadata }],
+    diagnostics, resources: new Map(),
   };
 }
