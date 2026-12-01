@@ -162,14 +162,14 @@ export function skinPartOrders(document: ConversionDocument): Record<string, num
 }
 
 export function assignSkinPart(document: ConversionDocument, selectedCandidateIds: ReadonlySet<string>, part: PlayerSkinPart | null): ConversionDocument {
-  const groups = new Set([...selectedCandidateIds].flatMap((id) => document.skinCandidates[id] ? [document.skinCandidates[id].groupId] : []));
-  if (!groups.size) return document;
-  const scenes = new Set([...selectedCandidateIds].flatMap((id) => document.skinCandidates[id] ? [document.skinCandidates[id].sceneId] : []));
-  const targetOrders = new Map([...scenes].map((scene) => [scene, part ? orderedSkinGroups(document, part, scene) : new Map<string, number>()]));
+  const selectedGroupIds = new Set([...selectedCandidateIds].flatMap((id) => document.skinCandidates[id] ? [document.skinCandidates[id].groupId] : []));
+  if (!selectedGroupIds.size) return document;
+  const selectedSceneIds = new Set([...selectedCandidateIds].flatMap((id) => document.skinCandidates[id] ? [document.skinCandidates[id].sceneId] : []));
+  const targetOrdersByScene = new Map([...selectedSceneIds].map((sceneId) => [sceneId, part ? orderedSkinGroups(document, part, sceneId) : new Map<string, number>()]));
   const previousParts = new Set<PlayerSkinPart>();
   const nodes = { ...document.nodes };
   for (const candidate of Object.values(document.skinCandidates)) {
-    if (!groups.has(candidate.groupId)) continue;
+    if (!selectedGroupIds.has(candidate.groupId)) continue;
     const node = nodes[candidate.nodeId];
     const attachment = node.attachments?.[candidate.attachmentId];
     if (attachment?.type !== "player_skin") continue;
@@ -182,60 +182,74 @@ export function assignSkinPart(document: ConversionDocument, selectedCandidateId
     nodes[candidate.nodeId] = { ...node, attachments: { ...node.attachments, [candidate.attachmentId]: restored } };
   }
   let result = { ...document, nodes };
-  for (const scene of scenes) {
-    for (const previous of previousParts) result = applySkinGroups(result, previous, orderedSkinGroups(result, previous, scene), scene);
-    const sceneGroups = [...groups].filter((group) => Object.values(document.skinCandidates).some((candidate) => candidate.sceneId === scene && candidate.groupId === group));
+  for (const sceneId of selectedSceneIds) {
+    for (const previous of previousParts) result = applySkinGroups(result, previous, orderedSkinGroups(result, previous, sceneId), sceneId);
+    const sceneGroupIds = [...selectedGroupIds].filter((group) => Object.values(document.skinCandidates).some((candidate) => candidate.sceneId === sceneId && candidate.groupId === group));
     if (part) {
-      const order = targetOrders.get(scene)!;
-      const nextOrder = groups.size === 1 ? [...order.keys()].filter((group) => !groups.has(group)).length + 1 : null;
-      for (const group of sceneGroups) {
-        const previousOrder = Object.values(document.skinCandidates).find((candidate) => candidate.sceneId === scene && candidate.groupId === group)?.order;
-        order.set(group, nextOrder ?? previousOrder ?? 0);
+      const groupOrders = targetOrdersByScene.get(sceneId)!;
+      const nextOrder = selectedGroupIds.size === 1 ? [...groupOrders.keys()].filter((group) => !selectedGroupIds.has(group)).length + 1 : null;
+      for (const group of sceneGroupIds) {
+        const previousOrder = Object.values(document.skinCandidates).find((candidate) => candidate.sceneId === sceneId && candidate.groupId === group)?.order;
+        groupOrders.set(group, nextOrder ?? previousOrder ?? 0);
       }
-      result = applySkinGroups(result, part, order, scene);
+      result = applySkinGroups(result, part, groupOrders, sceneId);
     }
   }
   return result;
 }
 
 export function assignSkinOrder(document: ConversionDocument, selectedCandidateIds: ReadonlySet<string>, order: number): ConversionDocument {
-  const selected = new Set([...selectedCandidateIds].flatMap((id) => document.skinCandidates[id] ? [document.skinCandidates[id].groupId] : []));
-  const scenes = new Set([...selectedCandidateIds].flatMap((id) => document.skinCandidates[id] ? [document.skinCandidates[id].sceneId] : []));
+  const selectedGroupIds = new Set([...selectedCandidateIds].flatMap((id) => document.skinCandidates[id] ? [document.skinCandidates[id].groupId] : []));
+  const selectedSceneIds = new Set([...selectedCandidateIds].flatMap((id) => document.skinCandidates[id] ? [document.skinCandidates[id].sceneId] : []));
   let result = document;
-  for (const scene of scenes) for (const part of [...new Set(Object.values(skinPartAssignments(document)).filter((part): part is PlayerSkinPart => part !== null))]) {
-    const groups = orderedSkinGroups(document, part, scene);
-    if (![...groups.keys()].some((id) => selected.has(id))) continue;
-    for (const id of groups.keys()) if (selected.has(id)) groups.set(id, order);
-    result = applySkinGroups(result, part, groups, scene);
+  for (const sceneId of selectedSceneIds) {
+    for (const part of [...new Set(Object.values(skinPartAssignments(document)).filter((part): part is PlayerSkinPart => part !== null))]) {
+      const groupOrders = orderedSkinGroups(document, part, sceneId);
+      if (![...groupOrders.keys()].some((id) => selectedGroupIds.has(id))) continue;
+      for (const id of groupOrders.keys()) {
+        if (selectedGroupIds.has(id)) groupOrders.set(id, order);
+      }
+      result = applySkinGroups(result, part, groupOrders, sceneId);
+    }
   }
   return result;
 }
 
-function orderedSkinGroups(document: ConversionDocument, part: PlayerSkinPart, scene: string): Map<string, number> {
-  const groups = Object.values(document.skinCandidates).flatMap((candidate) => {
-    if (candidate.sceneId !== scene) return [];
+function orderedSkinGroups(document: ConversionDocument, part: PlayerSkinPart, sceneId: string): Map<string, number> {
+  const skinGroups = Object.values(document.skinCandidates).flatMap((candidate) => {
+    if (candidate.sceneId !== sceneId) return [];
     const attachment = document.nodes[candidate.nodeId].attachments?.[candidate.attachmentId];
     return attachment?.type === "player_skin" && attachment.part === part ? [{ id: candidate.groupId, order: candidate.order, from: attachment.region.from }] : [];
   }).sort((first, second) => first.from - second.from);
   const orders = new Map<string, number>();
-  for (const group of groups) if (!orders.has(group.id)) orders.set(group.id, group.order ?? orders.size);
+  for (const group of skinGroups) {
+    if (!orders.has(group.id)) orders.set(group.id, group.order ?? orders.size);
+  }
   return orders;
 }
 
-function applySkinGroups(document: ConversionDocument, part: PlayerSkinPart, groups: Map<string, number>, scene: string): ConversionDocument {
+// Groups with the same order share one region; distinct orders divide the part evenly.
+function applySkinGroups(document: ConversionDocument, part: PlayerSkinPart, groupOrders: Map<string, number>, sceneId: string): ConversionDocument {
   const nodes = { ...document.nodes };
   const skinCandidates = { ...document.skinCandidates };
-  const orders = [...new Set(groups.values())].sort((first, second) => first - second);
+  const distinctOrders = [...new Set(groupOrders.values())].sort((first, second) => first - second);
   for (const [id, candidate] of Object.entries(document.skinCandidates)) {
-    if (candidate.sceneId !== scene) continue;
-    const order = groups.get(candidate.groupId);
+    if (candidate.sceneId !== sceneId) continue;
+    const order = groupOrders.get(candidate.groupId);
     if (order === undefined) continue;
-    const index = orders.indexOf(order);
+    const regionIndex = distinctOrders.indexOf(order);
     const node = nodes[candidate.nodeId];
     const attachment = node.attachments?.[candidate.attachmentId] ?? candidate.originalAttachment;
-    nodes[candidate.nodeId] = { ...node,
-      attachments: { ...node.attachments, [candidate.attachmentId]: { type: "player_skin", part, region: { from: index / orders.length, to: (index + 1) / orders.length },
-        ...(attachment.visible === undefined ? {} : { visible: attachment.visible }), ...(attachment.entity_snbt === undefined ? {} : { entity_snbt: attachment.entity_snbt }) } },
+    nodes[candidate.nodeId] = {
+      ...node,
+      attachments: {
+        ...node.attachments,
+        [candidate.attachmentId]: {
+          type: "player_skin", part, region: { from: regionIndex / distinctOrders.length, to: (regionIndex + 1) / distinctOrders.length },
+          ...(attachment.visible === undefined ? {} : { visible: attachment.visible }),
+          ...(attachment.entity_snbt === undefined ? {} : { entity_snbt: attachment.entity_snbt }),
+        },
+      },
     };
     skinCandidates[id] = { ...candidate, order };
   }

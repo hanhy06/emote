@@ -36,10 +36,10 @@ export function encodeSkinPng(pixels: Uint8Array): string {
 
 export function decodeMask(base64: string): Uint8Array {
   const pixels = decodeSkinPng(base64);
-  for (let i = 0; i < pixels.length; i += 4) {
-    if (!pixels[i + 3]) continue;
-    const black = pixels[i] === 0 && pixels[i + 1] === 0 && pixels[i + 2] === 0;
-    const white = pixels[i] === 255 && pixels[i + 1] === 255 && pixels[i + 2] === 255;
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    if (!pixels[offset + 3]) continue;
+    const black = pixels[offset] === 0 && pixels[offset + 1] === 0 && pixels[offset + 2] === 0;
+    const white = pixels[offset] === 255 && pixels[offset + 1] === 255 && pixels[offset + 2] === 255;
     if (!black && !white) throw new Error("Override mask must contain only black, white, or transparent pixels.");
   }
   return pixels;
@@ -51,25 +51,27 @@ export function createSkinOverride(texture: string, mask?: string): NonNullable<
     decodeMask(mask);
     return { texture, mask };
   }
-  const generated = new Uint8Array(pixels.length);
-  for (let i = 0; i < pixels.length; i += 4) {
-    const value = pixels[i + 3] > 0 ? 255 : 0;
-    generated[i] = generated[i + 1] = generated[i + 2] = value;
-    generated[i + 3] = 255;
+  const maskPixels = new Uint8Array(pixels.length);
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    const maskValue = pixels[offset + 3] > 0 ? 255 : 0;
+    maskPixels[offset] = maskPixels[offset + 1] = maskPixels[offset + 2] = maskValue;
+    maskPixels[offset + 3] = 255;
   }
-  return { texture, mask: encodeSkinPng(generated) };
+  return { texture, mask: encodeSkinPng(maskPixels) };
 }
 
 export function composeSkin(skin: SkinIR): Uint8Array {
   const pixels = skin.default ? decodeSkinPng(skin.default) : new Uint8Array(64 * 64 * 4);
   const texture = skin.override ? decodeSkinPng(skin.override.texture) : undefined;
   const mask = skin.override ? decodeMask(skin.override.mask) : undefined;
-  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
-    const offset = (y * 64 + x) * 4;
-    const base = y < 16 && x < 32 || y >= 16 && y < 32 || y >= 48 && x >= 16 && x < 48;
-    if (!skin.default && base) pixels.fill(160, offset, offset + 3);
-    if (texture && mask && mask[offset + 3] > 0 && mask[offset] === 255) pixels.set(texture.subarray(offset, offset + 4), offset);
-    if (base) pixels[offset + 3] = 255;
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      const offset = (y * 64 + x) * 4;
+      const baseLayer = (y < 16 && x < 32) || (y >= 16 && y < 32) || (y >= 48 && x >= 16 && x < 48);
+      if (!skin.default && baseLayer) pixels.fill(160, offset, offset + 3);
+      if (texture && mask && mask[offset + 3] > 0 && mask[offset] === 255) pixels.set(texture.subarray(offset, offset + 4), offset);
+      if (baseLayer) pixels[offset + 3] = 255;
+    }
   }
   return pixels;
 }

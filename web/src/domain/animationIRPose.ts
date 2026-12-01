@@ -10,10 +10,11 @@ export interface NodePoseIR {
   attachments: Record<string, boolean>;
 }
 
-export function evaluatePose(animation: AnimationIR, time: number, evaluate: ScalarEvaluatorIR, onApproximation?: (reason: string) => void): Record<string, NodePoseIR> {
+// Base-value and matrix-orientation approximations require an explicit callback.
+export function evaluatePose(animation: AnimationIR, animationTimeSeconds: number, evaluate: ScalarEvaluatorIR, onApproximation?: (reason: string) => void): Record<string, NodePoseIR> {
   const result: Record<string, NodePoseIR> = {};
   const tracks = new Map(animation.animation.tracks.map((track) => [JSON.stringify([track.target.node, track.target.operation, track.target.attachment, track.channel]), track]));
-  const find = (node: string, channel: TrackIR["channel"], operation?: string, attachment?: string) => tracks.get(JSON.stringify([node, operation, attachment, channel]));
+  const findTrack = (node: string, channel: TrackIR["channel"], operation?: string, attachment?: string) => tracks.get(JSON.stringify([node, operation, attachment, channel]));
   const sharedValues = new Map<string, number[]>();
   const evaluatingValues = new Set<string>();
   const scalar: ScalarEvaluatorIR = (raw, progress, base) => evaluate(raw, progress, base, resolveValue);
@@ -26,60 +27,62 @@ export function evaluatePose(animation: AnimationIR, time: number, evaluate: Sca
       if (evaluatingValues.has(id)) throw new Error(`Cyclic shared value ${id}.`);
       evaluatingValues.add(id);
       try {
-        cached = value(definition, definition.base, time + (definition.time_offset ? parseMinecraftTime(definition.time_offset) / 20 : 0));
+        cached = sampleValue(definition, definition.base, animationTimeSeconds + (definition.time_offset ? parseMinecraftTime(definition.time_offset) / 20 : 0));
         sharedValues.set(id, cached);
-      } finally { evaluatingValues.delete(id); }
+      } finally {
+        evaluatingValues.delete(id);
+      }
     }
     return cached[component];
   };
-  const value = (driver: ValueDriverIR | undefined, base: readonly number[], sampleTime = time): number[] => {
+  const sampleValue = (driver: ValueDriverIR | undefined, base: readonly number[], sampleTimeSeconds = animationTimeSeconds): number[] => {
     if (!driver) return [...base];
-    if (driver.type === "curve") return sampleCurve(driver, sampleTime, base, scalar);
+    if (driver.type === "curve") return sampleCurve(driver, sampleTimeSeconds, base, scalar);
     if (driver.type !== "expression" || !Array.isArray(driver.value)) throw new Error("Transform requires an expression vector or curve.");
     return driver.value.map((raw: ScalarIR, axis) => scalar(raw, 0, base[axis]));
   };
-  const visible = (driver: VisibilityDriverIR | undefined, base: boolean): boolean => {
+  const sampleVisibility = (driver: VisibilityDriverIR | undefined, base: boolean): boolean => {
     if (!driver) return base;
     let raw: VisibilityIR;
     if (driver.type === "expression") raw = driver.value;
     else if (driver.type === "state") {
-      const key = driver.keys.filter((key) => parseMinecraftTime(key.time) / 20 <= time).at(-1);
+      const key = driver.keys.filter((key) => parseMinecraftTime(key.time) / 20 <= animationTimeSeconds).at(-1);
       if (!key) return base;
       raw = key.value;
     } else throw new Error("Visibility requires an expression or state driver.");
     return typeof raw === "boolean" ? raw : scalar(raw, 0, base ? 1 : 0) !== 0;
   };
-  const sampled = new Map<TrackIR, number[] | boolean | Error>();
+  const sampledTracks = new Map<TrackIR, number[] | boolean | Error>();
   for (const track of animation.animation.tracks) {
     const node = animation.nodes[track.target.node];
     if (track.channel === "value") {
       try {
         const base = node.transform!.find((operation) => operation.id === track.target.operation)!.value;
         const weight = track.blend ? scalar(track.blend.weight, 0, 1) : 1;
-        const sample = value(track.driver, base);
-        sampled.set(track, track.blend ? sample.map((axis, index) => track.blend!.base[index] + (axis - track.blend!.base[index]) * weight) : sample);
+        const sample = sampleValue(track.driver, base);
+        sampledTracks.set(track, track.blend ? sample.map((axis, index) => track.blend!.base[index] + (axis - track.blend!.base[index]) * weight) : sample);
       } catch (reason) {
         if (!onApproximation) throw reason;
-        sampled.set(track, reason instanceof Error ? reason : new Error(String(reason)));
+        sampledTracks.set(track, reason instanceof Error ? reason : new Error(String(reason)));
       }
     } else if (track.channel === "visible") {
       const base = track.target.attachment ? node.attachments?.[track.target.attachment]?.visible ?? true : node.visible ?? true;
-      sampled.set(track, visible(track.driver, base));
+      sampledTracks.set(track, sampleVisibility(track.driver, base));
     }
   }
   for (const id of orderedNodeIds(animation.nodes)) {
     const node = animation.nodes[id];
-    const local = new Matrix4();
+    const localMatrix = new Matrix4();
     const rotation = new Quaternion();
     let hasMatrix = false;
     for (const operation of node.transform ?? []) {
-      let v: number[];
+      let operationValues: number[];
       try {
-        const track = find(id, "value", operation.id);
-        const sample = track ? sampled.get(track) : undefined;
+        const track = findTrack(id, "value", operation.id);
+        const sample = track ? sampledTracks.get(track) : undefined;
         if (sample instanceof Error) throw sample;
-        v = sample ? sample as number[] : [...operation.value];
-        v = v.map((component, axis) => {
+        operationValues = sample ? sample as number[] : [...operation.value];
+        operationValues = operationValues.map((component, axis) => {
           if (Number.isFinite(component)) return component;
           if (!onApproximation) throw new Error(`${id}.${operation.id}[${axis}] produced a non-finite transform.`);
           onApproximation(`${id}.${operation.id}[${axis}] uses its base component.`);
@@ -88,22 +91,26 @@ export function evaluatePose(animation: AnimationIR, time: number, evaluate: Sca
       } catch (reason) {
         if (!onApproximation) throw reason;
         onApproximation(`${id}.${operation.id} uses its base operation.`);
-        v = [...operation.value];
+        operationValues = [...operation.value];
       }
-      if (operation.op === "translate") local.multiply(new Matrix4().makeTranslation(v[0], v[1], v[2]));
-      else if (operation.op === "scale") local.multiply(new Matrix4().makeScale(v[0], v[1], v[2]));
-      else if (operation.op === "matrix") { local.multiply(new Matrix4().set(...v as Parameters<Matrix4["set"]>)); hasMatrix = true; }
-      else {
-        const q = operation.op === "rotate_euler"
-          ? new Quaternion().setFromEuler(new Euler(v[0] * Math.PI / 180, v[1] * Math.PI / 180, v[2] * Math.PI / 180, operation.order))
-          : new Quaternion(...v as [number, number, number, number]).normalize();
-        local.multiply(new Matrix4().makeRotationFromQuaternion(q));
-        rotation.multiply(q);
+      if (operation.op === "translate") localMatrix.multiply(new Matrix4().makeTranslation(operationValues[0], operationValues[1], operationValues[2]));
+      else if (operation.op === "scale") localMatrix.multiply(new Matrix4().makeScale(operationValues[0], operationValues[1], operationValues[2]));
+      else if (operation.op === "matrix") {
+        localMatrix.multiply(new Matrix4().set(...operationValues as Parameters<Matrix4["set"]>));
+        hasMatrix = true;
+      } else {
+        const operationRotation = operation.op === "rotate_euler"
+          ? new Quaternion().setFromEuler(new Euler(
+            operationValues[0] * Math.PI / 180, operationValues[1] * Math.PI / 180, operationValues[2] * Math.PI / 180, operation.order,
+          ))
+          : new Quaternion(...operationValues as [number, number, number, number]).normalize();
+        localMatrix.multiply(new Matrix4().makeRotationFromQuaternion(operationRotation));
+        rotation.multiply(operationRotation);
       }
     }
-    let world = local;
-    const visibilityTrack = find(id, "visible");
-    let effectiveVisible = visibilityTrack ? sampled.get(visibilityTrack) as boolean : node.visible ?? true;
+    let worldMatrix = localMatrix;
+    const visibilityTrack = findTrack(id, "visible");
+    let effectiveVisible = visibilityTrack ? sampledTracks.get(visibilityTrack) as boolean : node.visible ?? true;
     let orientation = rotation;
     if (node.parent) {
       const parent = result[node.parent];
@@ -122,21 +129,21 @@ export function evaluatePose(animation: AnimationIR, time: number, evaluate: Sca
       const residual = parentRotation.clone().invert().multiply(parent.matrix.clone().setPosition(0, 0, 0));
       if (node.inherit?.scale !== false) inheritRotation.multiply(residual);
       inheritRotation.setPosition(new Vector3().setFromMatrixPosition(parent.matrix));
-      world = inheritRotation.multiply(local);
+      worldMatrix = inheritRotation.multiply(localMatrix);
       orientation = node.inherit?.rotation === "entity" ? rotation : parent.orientation.clone().multiply(rotation);
       if (node.inherit?.visibility !== false) effectiveVisible &&= parent.visible;
     }
     if (hasMatrix && Object.values(animation.nodes).some((child) => child.parent === id && (child.inherit?.scale === false || child.inherit?.rotation === "entity"))) {
       if (!onApproximation) throw new Error(`Matrix node ${id} cannot provide selective inheritance orientation.`);
-      world.decompose(new Vector3(), orientation, new Vector3());
+      worldMatrix.decompose(new Vector3(), orientation, new Vector3());
       onApproximation(`Matrix node ${id} uses a decomposed orientation.`);
     }
     const attachments = Object.fromEntries(Object.entries(node.attachments ?? {}).sort(([a], [b]) => a.localeCompare(b))
       .map(([attachmentId, attachment]) => {
-        const track = find(id, "visible", undefined, attachmentId);
-        return [attachmentId, effectiveVisible && (track ? sampled.get(track) as boolean : attachment.visible ?? true)];
+        const track = findTrack(id, "visible", undefined, attachmentId);
+        return [attachmentId, effectiveVisible && (track ? sampledTracks.get(track) as boolean : attachment.visible ?? true)];
       }));
-    result[id] = { matrix: world, orientation, visible: effectiveVisible, attachments };
+    result[id] = { matrix: worldMatrix, orientation, visible: effectiveVisible, attachments };
   }
   return result;
 }
