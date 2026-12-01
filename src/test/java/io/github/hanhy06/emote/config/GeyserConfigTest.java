@@ -3,11 +3,35 @@ package io.github.hanhy06.emote.config;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class GeyserConfigTest {
     private static final String UUID_ONE = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private static final String UUID_TWO = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+
+    @Test
+    void defaultMappingsRoundTripAndReferToBundledEmotesWhileExplicitEmptyDisablesThem() throws Exception {
+        var json = GeyserConfig.defaults().toJson();
+        GeyserConfig config = GeyserConfig.read(json);
+        var mappings = json.getAsJsonObject("mappings");
+        assertEquals(5, mappings.size());
+        for (var mapping : mappings.entrySet()) {
+            String emoteId = mapping.getKey();
+            String bedrockId = mapping.getValue().getAsString();
+            try (var stream = getClass().getResourceAsStream("/default-emotes/" + emoteId.replace(':', '.') + ".json")) {
+                assertNotNull(stream, emoteId);
+                var bundled = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+                assertEquals(emoteId, bundled.get("id").getAsString());
+            }
+            assertEquals(bedrockId, config.toBedrock(emoteId));
+            assertEquals(emoteId, config.toEmote(bedrockId));
+            assertEquals(bedrockId, read("{}").toBedrock(emoteId));
+            assertNull(read("{\"mappings\": {}}").toBedrock(emoteId));
+        }
+    }
 
     @Test
     void resolvesDirectMappingsBeforeOrderedFullMatchRulesInBothDirections() {

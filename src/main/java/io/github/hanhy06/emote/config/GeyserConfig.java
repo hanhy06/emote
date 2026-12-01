@@ -15,6 +15,14 @@ import java.util.regex.PatternSyntaxException;
 
 public final class GeyserConfig {
     private static final Pattern UUID_PATTERN = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+    // Bedrock UUIDs: https://github.com/archived-k4ties/be-emote/blob/master/emotes.go
+    private static final Map<String, String> DEFAULT_MAPPINGS = Map.of(
+        "emote:hello", "4c8ae710-df2e-47cd-814d-cc7bf21a3d67", // Wave
+        "emote:clap", "9a469a61-c83b-4ba9-b507-bdbe64430582", // Simple Clap
+        "emote:come_here", "17428c4c-3813-4ea1-b3a9-d6a32f83afca", // Follow
+        "emote:indicate", "ce5c0300-7f03-455d-aaf1-352e4927b54d", // Over There!
+        "emote:boxing", "42fde774-37d4-4422-b374-89ff13a6535a" // Shadow Boxing
+    );
 
     private final boolean enabled;
     private final Map<String, String> emoteToBedrock;
@@ -38,8 +46,8 @@ public final class GeyserConfig {
             return defaults();
         }
         boolean enabled = readBoolean(object, "enabled", true);
-        Map<String, String> mappings = new LinkedHashMap<>();
         JsonElement mappingsElement = object.get("mappings");
+        Map<String, String> mappings = new LinkedHashMap<>(mappingsElement == null || mappingsElement.isJsonNull() ? DEFAULT_MAPPINGS : Map.of());
         if (mappingsElement != null && !mappingsElement.isJsonNull()) {
             if (!mappingsElement.isJsonObject()) {
                 throw new IllegalArgumentException("mappings must be an object");
@@ -64,7 +72,7 @@ public final class GeyserConfig {
     }
 
     public static GeyserConfig defaults() {
-        return new GeyserConfig(true, Map.of(), List.of(), List.of());
+        return new GeyserConfig(true, DEFAULT_MAPPINGS, List.of(), List.of());
     }
 
     public boolean enabled() {
