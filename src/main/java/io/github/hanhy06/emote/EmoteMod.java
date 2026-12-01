@@ -5,6 +5,7 @@ import io.github.hanhy06.emote.command.AccountCommand;
 import io.github.hanhy06.emote.command.AdminCommand;
 import io.github.hanhy06.emote.command.EmoteMenu;
 import io.github.hanhy06.emote.command.UserCommand;
+import io.github.hanhy06.emote.compat.GeyserCompat;
 import io.github.hanhy06.emote.config.ConfigManager;
 import io.github.hanhy06.emote.content.EmoteCatalog;
 import io.github.hanhy06.emote.content.PreparedAnimation;
@@ -78,6 +79,9 @@ public class EmoteMod implements ModInitializer {
         PlaybackCooldownService cooldowns = new PlaybackCooldownService();
         ApiEventDispatcher apiEvents = new ApiEventDispatcher();
         EmotePlayService play = new EmotePlayService(catalog, cooldowns, playback, apiEvents);
+        GeyserCompat geyser = new GeyserCompat(configManager, play);
+        GeyserCompat.INSTANCE = geyser;
+        playback.addStateListener(geyser);
         EmoteQueryService queries = new EmoteQueryService(catalog, play);
         PlaybackStateSyncService playbackStateSync = new PlaybackStateSyncService();
         WheelSyncService wheelSync = new WheelSyncService(queries);
@@ -116,6 +120,7 @@ public class EmoteMod implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(WheelSyncPayload.TYPE, WheelSyncPayload.STREAM_CODEC);
         ServerLifecycleEvents.SERVER_STARTED.register(_ -> accounts.initialize());
         lifecycle.register();
+        geyser.register();
         ServerLifecycleEvents.SERVER_STOPPING.register(_ -> accounts.close());
     }
 

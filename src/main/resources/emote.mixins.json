@@ -8,6 +8,7 @@
         "EntityMixin",
         "LivingEntityMixin",
         "PacketEncoderMixin",
+        "ServerCommonPacketListenerMixin",
         "ServerPlayerMixin"
     ],
     "injectors": {

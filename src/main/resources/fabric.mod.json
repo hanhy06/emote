@@ -38,6 +38,7 @@
         "fabric-permission-api-v1": "*"
     },
     "suggests": {
+        "geyser-fabric": ">=2.12.1",
         "polymer-autohost": "*"
     }
 }

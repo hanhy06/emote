@@ -82,6 +82,7 @@ public final class PlayerPlaybackManager {
             @Override
             public void onRegistered(PlaybackSession session) {
                 playerSessions.put(player.getUUID(), new PlayerPlayback(session, playerState));
+                for (PlaybackStateListener listener : playbackListeners) listener.onRegistered(player, session, playerState);
             }
 
             @Override

@@ -50,7 +50,7 @@ public final class VirtualDisplayTracker {
             for (AttachmentInstance attachment : scene.displayAttachments()) {
                 Display entity = attachment.entity();
                 Set<ServerGamePacketListenerImpl> viewers = entity.isRemoved() ? Set.of() : viewersByPosition.computeIfAbsent(
-                    entity.position(), ignored -> viewersAt(scene.level(), entity));
+                    entity.position(), ignored -> viewersAt(scene, entity));
                 DisplayUpdate update = capture(scene.level(), attachment, viewers);
                 if (update != null) updates.add(update);
             }
@@ -101,13 +101,15 @@ public final class VirtualDisplayTracker {
         }
     }
 
-    private static Set<ServerGamePacketListenerImpl> viewersAt(ServerLevel level, Display display) {
+    private static Set<ServerGamePacketListenerImpl> viewersAt(PlaybackScene scene, Display display) {
+        ServerLevel level = scene.level();
         var chunk = display.chunkPosition();
         var chunkMap = level.getChunkSource().chunkMap;
         int trackingRange = level.getServer().getScaledTrackingDistance(display.getType().clientTrackingRange() * 16);
         int serverViewDistance = level.getServer().getPlayerList().getViewDistance();
         Set<ServerGamePacketListenerImpl> viewers = new LinkedHashSet<>();
         for (ServerPlayer player : level.players()) {
+            if (!scene.isVisibleTo(player)) continue;
             int range = Math.min(trackingRange, Math.clamp(player.requestedViewDistance(), 2, serverViewDistance) * 16);
             double dx = player.getX() - display.getX();
             double dz = player.getZ() - display.getZ();

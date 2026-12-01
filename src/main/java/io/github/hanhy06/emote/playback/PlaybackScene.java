@@ -23,6 +23,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentUtils;
 import net.minecraft.network.chat.ResolutionContext;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.util.Mth;
@@ -44,6 +45,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Predicate;
 
 public final class PlaybackScene implements EmotePlayback.PoseTarget {
     private static final String SKIN_PROFILE_NAME = "emote";
@@ -65,6 +67,7 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     private RootTransform preparedRoot;
     private float preparedViewYaw;
     private Placement preparedPlacement;
+    private Predicate<ServerPlayer> viewerFilter = _ -> true;
 
     private PlaybackScene(ServerLevel level, RootTransform root, PreparedEmote emote, VirtualDisplayTracker displays,
                           Map<String, NodeInstance> nodes) {
@@ -84,6 +87,8 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     public float viewYaw() { return this.viewYaw; }
     ServerLevel level() { return this.level; }
     List<AttachmentInstance> displayAttachments() { return this.displayAttachments; }
+    public void setViewerFilter(Predicate<ServerPlayer> filter) { this.viewerFilter = Objects.requireNonNull(filter); }
+    boolean isVisibleTo(ServerPlayer player) { return this.viewerFilter.test(player); }
 
     // Stage the next root placement here; applyPlacement mutates display entities after frame calculation.
     public void preparePlacement(RootTransform placement, float rotationDeadzone) {
