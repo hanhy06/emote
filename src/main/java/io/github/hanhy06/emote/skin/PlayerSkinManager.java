@@ -76,7 +76,9 @@ public class PlayerSkinManager implements ConfigListener {
         this.filePaths = Set.copyOf(filePaths);
         this.catalogRevision++;
         this.pendingDefaults = List.of();
-        this.modelRegions = animations.stream().flatMap(animation -> animation.skinBindings().stream()).map(SkinBinding::region)
+        this.modelRegions = animations.stream()
+            .flatMap(animation -> animation.skinBindings().stream())
+            .map(SkinBinding::region)
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
         this.embeddedSources.clear();
         for (PreparedAnimation animation : animations) {
@@ -163,36 +165,56 @@ public class PlayerSkinManager implements ConfigListener {
     }
 
     public Preparation prepareSkinSource(PlayerSkinSource source, List<PreparedAnimation> animations, boolean resolving) {
-        Preparation player = source == null && !resolving ? new Preparation(Map.of(), State.UNAVAILABLE, 0)
+        Preparation playerPreparation = source == null && !resolving ? new Preparation(Map.of(), State.UNAVAILABLE, 0)
             : prepareSkins(source, animations, resolving);
-        if (player.ready()) return player;
-        Preparation fallback = prepareSkins(null, animations, false);
-        if (fallback.ready()) return fallback;
-        State state = player.preparing() || fallback.preparing() ? State.PREPARING
-            : player.state() == State.FAILED || fallback.state() == State.FAILED ? State.FAILED : State.UNAVAILABLE;
-        return new Preparation(Map.of(), state, Math.max(player.progressPercent(), fallback.progressPercent()));
+        if (playerPreparation.ready()) return playerPreparation;
+        Preparation fallbackPreparation = prepareSkins(null, animations, false);
+        if (fallbackPreparation.ready()) return fallbackPreparation;
+
+        State state;
+        if (playerPreparation.preparing() || fallbackPreparation.preparing()) {
+            state = State.PREPARING;
+        } else if (playerPreparation.state() == State.FAILED || fallbackPreparation.state() == State.FAILED) {
+            state = State.FAILED;
+        } else {
+            state = State.UNAVAILABLE;
+        }
+        return new Preparation(
+            Map.of(),
+            state,
+            Math.max(playerPreparation.progressPercent(), fallbackPreparation.progressPercent())
+        );
     }
 
     private Preparation prepareSkins(PlayerSkinSource source, List<PreparedAnimation> animations, boolean resolving) {
         Map<String, Map<PlayerSkinRegion, String>> textures = new HashMap<>();
-        boolean ready = true, preparing = false, failed = false;
-        int progress = 0;
+        boolean ready = true;
+        boolean preparing = false;
+        boolean failed = false;
+        int progressPercent = 0;
         for (PreparedAnimation animation : animations) {
-            Set<PlayerSkinRegion> regions = animation.skinBindings().stream().map(SkinBinding::region)
+            Set<PlayerSkinRegion> regions = animation.skinBindings().stream()
+                .map(SkinBinding::region)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            PlayerSkinSource selected = source == null ? animation.model().skin().defaultSource() : source;
-            PlayerSkinPreparation preparation = regions.isEmpty() ? new PlayerSkinPreparation(Map.of(), State.READY, 100)
-                : resolving ? new PlayerSkinPreparation(null, State.PREPARING, 0)
-                : selected == null ? new PlayerSkinPreparation(null, State.UNAVAILABLE, 0)
-                : this.bakeCoordinator.prepare(selected.withOverride(animation.model().skin().override()), regions);
+            PlayerSkinSource selectedSource = source == null ? animation.model().skin().defaultSource() : source;
+            PlayerSkinPreparation preparation;
+            if (regions.isEmpty()) {
+                preparation = new PlayerSkinPreparation(Map.of(), State.READY, 100);
+            } else if (resolving) {
+                preparation = new PlayerSkinPreparation(null, State.PREPARING, 0);
+            } else if (selectedSource == null) {
+                preparation = new PlayerSkinPreparation(null, State.UNAVAILABLE, 0);
+            } else {
+                preparation = this.bakeCoordinator.prepare(selectedSource.withOverride(animation.model().skin().override()), regions);
+            }
             ready &= preparation.state() == State.READY;
             preparing |= preparation.preparing();
             failed |= preparation.state() == State.FAILED;
-            progress += preparation.progressPercent();
+            progressPercent += preparation.progressPercent();
             if (preparation.state() == State.READY) textures.put(animation.id(), preparation.textures());
         }
         return new Preparation(ready ? Map.copyOf(textures) : Map.of(), ready ? State.READY : preparing ? State.PREPARING : failed ? State.FAILED : State.UNAVAILABLE,
-            ready ? 100 : animations.isEmpty() ? 0 : progress / animations.size());
+            ready ? 100 : animations.isEmpty() ? 0 : progressPercent / animations.size());
     }
 
     public void checkPlayerSkin(ServerPlayer player) {

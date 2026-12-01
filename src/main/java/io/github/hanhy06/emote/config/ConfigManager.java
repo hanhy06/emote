@@ -19,6 +19,7 @@ public class ConfigManager {
     private static final String CONFIG_FILE_DIR = EmoteMod.MOD_ID;
     private static final String CONFIG_FILE_NAME = "config.json";
     private static final String ACCESS_CONFIG_FILE_NAME = "emotes.json";
+    private static final String GEYSER_CONFIG_FILE_NAME = "geyser.json";
     private static final String EMOTE_DIRECTORY_NAME = "emote";
     private static final String RESOURCE_PACK_DIRECTORY_NAME = "resource-pack";
     private static final String BUNDLED_EMOTE_DIRECTORY_NAME = "default-emotes";
@@ -34,6 +35,7 @@ public class ConfigManager {
 
     private Config config = Config.createDefault();
     private AccessConfig accessConfig = AccessConfig.createDefault();
+    private volatile GeyserConfig geyserConfig = GeyserConfig.defaults();
 
     public ConfigManager(Path configBasePath) {
         this(configBasePath, findBundledEmoteDirectory().orElse(null));
@@ -53,16 +55,26 @@ public class ConfigManager {
         JsonObject accessConfigJson = readJsonFile(ACCESS_CONFIG_FILE_NAME);
         Config loadedConfig = parseConfig(configJson);
         AccessConfig loadedAccessConfig = parseAccessConfig(accessConfigJson);
+        GeyserConfig loadedGeyserConfig;
+        try {
+            JsonObject geyserJson = readJsonFile(GEYSER_CONFIG_FILE_NAME);
+            if (geyserJson == null) return null;
+            loadedGeyserConfig = GeyserConfig.read(geyserJson);
+        } catch (RuntimeException exception) {
+            EmoteMod.LOGGER.warn("Geyser config contains invalid field values; keeping the current config: {}", exception.getMessage());
+            return null;
+        }
         if (loadedConfig == null || loadedAccessConfig == null) {
             return null;
         }
 
-        return new PreparedConfig(loadedConfig, loadedAccessConfig);
+        return new PreparedConfig(loadedConfig, loadedAccessConfig, loadedGeyserConfig);
     }
 
     public void apply(PreparedConfig preparedConfig) {
         this.config = preparedConfig.config();
         this.accessConfig = preparedConfig.accessConfig();
+        this.geyserConfig = preparedConfig.geyserConfig();
         broadcastConfig();
         broadcastAccessConfig();
     }
@@ -87,7 +99,8 @@ public class ConfigManager {
         }
 
         return writeIfAbsent(CONFIG_FILE_NAME, ConfigJsonCodec.writeConfig(Config.createDefault()))
-            && writeIfAbsent(ACCESS_CONFIG_FILE_NAME, ConfigJsonCodec.writeAccessConfig(AccessConfig.createDefault()));
+            && writeIfAbsent(ACCESS_CONFIG_FILE_NAME, ConfigJsonCodec.writeAccessConfig(AccessConfig.createDefault()))
+            && writeIfAbsent(GEYSER_CONFIG_FILE_NAME, GeyserConfig.defaults().toJson());
     }
 
     private static Optional<Path> findBundledEmoteDirectory() {
@@ -120,6 +133,8 @@ public class ConfigManager {
     public AccessConfig getAccessConfig() {
         return this.accessConfig;
     }
+
+    public GeyserConfig getGeyserConfig() { return this.geyserConfig; }
 
     public Path getEmoteDirectory() {
         return this.configDirPath.resolve(EMOTE_DIRECTORY_NAME);
@@ -241,6 +256,6 @@ public class ConfigManager {
         }
     }
 
-    public record PreparedConfig(Config config, AccessConfig accessConfig) {
+    public record PreparedConfig(Config config, AccessConfig accessConfig, GeyserConfig geyserConfig) {
     }
 }

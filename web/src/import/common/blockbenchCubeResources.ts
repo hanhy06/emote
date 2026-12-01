@@ -25,20 +25,28 @@ export function referencedTextureIndexes(cube: BbCube, textures: BbTexture[]): S
   return result;
 }
 
-export function writeCubeResources(cube: BbCube, boneOrigin: readonly number[], resolution: { width: number; height: number }, textures: BbTexture[], namespace: string, modelPath: string, resources: Map<string, GeneratedResource>): Matrix4 | undefined {
+// Return the geometry transform that restores cubes normalized to the item model coordinate bounds.
+export function writeCubeResources(
+  cube: BbCube, boneOrigin: readonly number[], resolution: { width: number; height: number },
+  textures: BbTexture[], namespace: string, modelPath: string, resources: Map<string, GeneratedResource>,
+): Matrix4 | undefined {
   const sourceTextures = textures.length ? textures : [{}];
-  const used = referencedTextureIndexes(cube, sourceTextures);
-  const modelTextures = textures.length ? Object.fromEntries([...used].map((index) => [`layer${index}`, `${namespace}:item/${modelPath.split("/").slice(0, -1).join("/")}/${textureFileStem(textures.length, index)}`])) : { layer0: "minecraft:block/white_concrete" };
+  const usedTextureIndexes = referencedTextureIndexes(cube, sourceTextures);
+  const modelTextures = textures.length
+    ? Object.fromEntries([...usedTextureIndexes].map((index) => [`layer${index}`, `${namespace}:item/${modelPath.split("/").slice(0, -1).join("/")}/${textureFileStem(textures.length, index)}`]))
+    : { layer0: "minecraft:block/white_concrete" };
   const inflate = cube.inflate ?? 0;
-  let from = cube.from.map((value, axis) => value - boneOrigin[axis] - inflate + 8);
-  let to = cube.to.map((value, axis) => value - boneOrigin[axis] + inflate + 8);
-  let modelGeometry: Matrix4 | undefined;
-  if ([...from, ...to].some((value) => value < -16 || value > 32)) {
-    const center = from.map((value, axis) => (value + to[axis]) / 2);
-    const scale = Math.max(1, ...to.map((value, axis) => Math.abs(value - from[axis]) / 16));
-    from = from.map((value, axis) => (value - center[axis]) / scale + 8);
-    to = to.map((value, axis) => (value - center[axis]) / scale + 8);
-    modelGeometry = new Matrix4().makeTranslation((center[0] - 8) / 16, (center[1] - 8) / 16, (center[2] - 8) / 16).scale(new Vector3(scale, scale, scale));
+  let modelFrom = cube.from.map((value, axis) => value - boneOrigin[axis] - inflate + 8);
+  let modelTo = cube.to.map((value, axis) => value - boneOrigin[axis] + inflate + 8);
+  let geometryTransformMatrix: Matrix4 | undefined;
+  if ([...modelFrom, ...modelTo].some((value) => value < -16 || value > 32)) {
+    const modelCenter = modelFrom.map((value, axis) => (value + modelTo[axis]) / 2);
+    const normalizationScale = Math.max(1, ...modelTo.map((value, axis) => Math.abs(value - modelFrom[axis]) / 16));
+    modelFrom = modelFrom.map((value, axis) => (value - modelCenter[axis]) / normalizationScale + 8);
+    modelTo = modelTo.map((value, axis) => (value - modelCenter[axis]) / normalizationScale + 8);
+    geometryTransformMatrix = new Matrix4()
+      .makeTranslation((modelCenter[0] - 8) / 16, (modelCenter[1] - 8) / 16, (modelCenter[2] - 8) / 16)
+      .scale(new Vector3(normalizationScale, normalizationScale, normalizationScale));
   }
   const faces = Object.fromEntries(Object.entries(cube.faces).flatMap(([direction, face]) => {
     if (!SUPPORTED_FACES.has(direction) || face.enabled === false || face.texture === null || face.uv == null) return [];
@@ -47,11 +55,11 @@ export function writeCubeResources(cube: BbCube, boneOrigin: readonly number[], 
       texture: `#layer${resolveFaceTextureIndex(face.texture, sourceTextures)}`, ...(face.rotation == null || face.rotation === 0 ? {} : { rotation: face.rotation }),
     }]];
   }));
-  resources.set(`assets/${namespace}/models/item/${modelPath}.json`, { kind: "cuboid_model", textures: modelTextures, elements: [{
-    from, to, faces,
-  }] });
+  resources.set(`assets/${namespace}/models/item/${modelPath}.json`, {
+    kind: "cuboid_model", textures: modelTextures, elements: [{ from: modelFrom, to: modelTo, faces }],
+  });
   resources.set(itemModelResourcePath(namespace, modelPath), { kind: "item_model", model: `${namespace}:item/${modelPath}` });
-  return modelGeometry;
+  return geometryTransformMatrix;
 }
 
 export function writeEmbeddedTextures(textures: BbTexture[], namespace: string, projectPath: string, resources: Map<string, GeneratedResource>): void {

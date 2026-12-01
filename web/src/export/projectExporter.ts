@@ -9,32 +9,35 @@ import { animationReferenceTargets, createDefaultPlayerBehavior, isSequenceContr
 export type ExportSelection = "animations" | "sequence" | number;
 
 export async function exportProject(document: ConversionDocument, selection: ExportSelection): Promise<ExportResult[]> {
-  const entries = animationEntries(document);
+  const animations = animationEntries(document);
   const includeSequence = selection === "sequence";
   const importedSequence = includeSequence ? document.entries.find((entry) => entry.type === "sequence") : undefined;
-  if (typeof selection !== "number" && !entries.length && !importedSequence) throw new Error("The project does not contain animations.");
-  const animationIds = entries.map((entry) => entry.id);
-  const seenIds = new Set<string>();
+  if (typeof selection !== "number" && !animations.length && !importedSequence) throw new Error("The project does not contain animations.");
+  const animationIds = animations.map((entry) => entry.id);
+  const usedAnimationIds = new Set<string>();
   if (typeof selection !== "number") {
     for (const id of animationIds) {
-      if (seenIds.has(id)) {
+      if (usedAnimationIds.has(id)) {
         throw new ConversionError("duplicate_animation_id", `Multiple animations use the ID ${id}. Give each animation a unique ID before downloading the bundle.`);
       }
-      seenIds.add(id);
+      usedAnimationIds.add(id);
     }
   }
   const fileNames = animationFileNames(animationIds);
   const generatedResourceReferences = new Set<string>();
-  const indexes = typeof selection === "number" ? [selection] : entries.map((_, index) => index);
-  const files: ExportResult[] = indexes.map((index) => {
-    const entry = entries[index];
+  const animationIndexes = typeof selection === "number" ? [selection] : animations.map((_, index) => index);
+  const files: ExportResult[] = animationIndexes.map((index) => {
+    const entry = animations[index];
     if (!entry) throw new ConversionError("unknown_animation", `Animation ${index + 1} does not exist.`);
     const compiled = compileAnimation(document, entry, includeSequence ? false : undefined);
     for (const reference of compiled.generatedResourceReferences) generatedResourceReferences.add(reference);
-    return { fileName: fileNames[index], blob: new Blob([JSON.stringify(compiled.animation)], { type: "application/json" }) };
+    return {
+      fileName: fileNames[index],
+      blob: new Blob([JSON.stringify(compiled.animation)], { type: "application/json" }),
+    };
   });
   if (includeSequence) {
-    const references = animationReferenceTargets(entries);
+    const references = animationReferenceTargets(animations);
     const metadata = importedSequence?.metadata ?? document.origin.metadata;
     const id = importedSequence?.id ?? `${document.origin.namespace}:${metadata.name}`;
     const separator = id.indexOf(":");
@@ -42,7 +45,7 @@ export async function exportProject(document: ConversionDocument, selection: Exp
       : `${sanitizeNamespace(id.slice(0, separator))}:${sanitizeResourcePath(id.slice(separator + 1))}`;
     let sequenceId = baseSequenceId;
     let suffix = 1;
-    while (seenIds.has(sequenceId)) sequenceId = `${baseSequenceId}.${suffix++}`;
+    while (usedAnimationIds.has(sequenceId)) sequenceId = `${baseSequenceId}.${suffix++}`;
     const sequence = {
       type: "sequence",
       schema_version: EMOTE_SCHEMA_VERSION,
@@ -51,12 +54,12 @@ export async function exportProject(document: ConversionDocument, selection: Exp
       ...(importedSequence?.callbacks?.length ? { callbacks: importedSequence.callbacks } : {}),
       metadata,
       settings: importedSequence?.settings ?? {
-        cooldown: entries[0]?.settings?.cooldown ?? "0t",
-        player: entries[0]?.settings?.player ?? createDefaultPlayerBehavior(),
+        cooldown: animations[0]?.settings?.cooldown ?? "0t",
+        player: animations[0]?.settings?.player ?? createDefaultPlayerBehavior(),
       },
       steps: importedSequence
         ? importedSequence.steps.map((step) => remapSequenceStep(step, references))
-        : entries.map((entry) => ({ emote: entry.id })),
+        : animations.map((entry) => ({ emote: entry.id })),
     };
     const baseFileName = emoteFileName(sequence.id);
     let fileName = baseFileName;
@@ -106,6 +109,7 @@ function flattenSequenceChoices(choices: readonly SequenceWeightedChoice[], refe
     : [remapAnimationId(choice.id, references)]);
 }
 
+// Keep external and ambiguous references unchanged instead of guessing which animation was intended.
 function remapAnimationId(sourceId: string, references: ReadonlyMap<string, readonly string[]>): string {
   if (isSequenceControlId(sourceId)) return sourceId;
   const targets = references.get(sourceId);

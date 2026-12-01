@@ -171,14 +171,14 @@ public final class PlayerSkinBaker {
     }
 
     private void drawFace(BufferedImage outputImage, BufferedImage sourceImage, FaceRect sourceRect, FaceTarget targetRect) {
-        int localWidth = sourceRect.virtualWidth();
-        int localHeight = sourceRect.height();
+        int virtualWidth = sourceRect.virtualWidth();
+        int sourceHeight = sourceRect.height();
         for (int x = 0; x < targetRect.width(); x++) {
             for (int y = 0; y < targetRect.height(); y++) {
-                int sourceX = x * localWidth / targetRect.width();
-                int sourceY = y * localHeight / targetRect.height();
+                int sourceX = x * virtualWidth / targetRect.width();
+                int sourceY = y * sourceHeight / targetRect.height();
 
-                sourceX = mapVirtualX(sourceX, sourceRect.width(), localWidth, sourceRect.padMode());
+                sourceX = mapVirtualX(sourceX, sourceRect.width(), virtualWidth, sourceRect.padMode());
                 sourceX += sourceRect.x();
                 sourceY += sourceRect.y();
                 outputImage.setRGB(targetRect.x() + x, targetRect.y() + y, sourceImage.getRGB(sourceX, sourceY));

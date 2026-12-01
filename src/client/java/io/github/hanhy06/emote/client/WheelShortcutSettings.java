@@ -100,9 +100,9 @@ public class WheelShortcutSettings {
     }
 
     List<EmoteSummary> availableEmotes(List<String> slotIds) {
-        Set<String> selected = new HashSet<>(slotIds);
+        Set<String> selectedIds = new HashSet<>(slotIds);
         return this.availableById.values().stream()
-            .filter(emote -> !selected.contains(emote.id()))
+            .filter(emote -> !selectedIds.contains(emote.id()))
             .toList();
     }
 
@@ -111,38 +111,43 @@ public class WheelShortcutSettings {
     }
 
     void sortSlots(List<String> slotIds, boolean groupByTag) {
-        List<EmoteSummary> selected = new ArrayList<>();
+        List<EmoteSummary> selectedEmotes = new ArrayList<>();
         for (String id : slotIds) {
             EmoteSummary emote = emote(id);
             if (emote != null) {
-                selected.add(emote);
+                selectedEmotes.add(emote);
             }
         }
-        if (selected.size() < 2) {
+        if (selectedEmotes.size() < 2) {
             return;
         }
 
-        Comparator<EmoteSummary> order = BY_NAME;
+        Comparator<EmoteSummary> emoteOrder = BY_NAME;
         if (groupByTag) {
             Map<String, Integer> tagCounts = new HashMap<>();
-            for (EmoteSummary emote : selected) {
+            for (EmoteSummary emote : selectedEmotes) {
                 emote.tags().stream().distinct().forEach(tag -> tagCounts.merge(tag, 1, Integer::sum));
             }
-            Comparator<String> preferredTag = Comparator.<String>comparingInt(tagCounts::get).reversed().thenComparing(Comparator.naturalOrder());
-            Map<String, String> groupById = new HashMap<>();
-            for (EmoteSummary emote : selected) {
-                emote.tags().stream().min(preferredTag).ifPresent(tag -> groupById.put(emote.id(), tag));
+            Comparator<String> tagPreferenceOrder = Comparator.<String>comparingInt(tagCounts::get)
+                .reversed()
+                .thenComparing(Comparator.naturalOrder());
+            Map<String, String> groupTagById = new HashMap<>();
+            for (EmoteSummary emote : selectedEmotes) {
+                emote.tags().stream().min(tagPreferenceOrder)
+                    .ifPresent(tag -> groupTagById.put(emote.id(), tag));
             }
-            order = Comparator.comparing((EmoteSummary emote) -> groupById.get(emote.id()), Comparator.nullsLast(Comparator.naturalOrder()))
-                .thenComparing(BY_NAME);
+            emoteOrder = Comparator.comparing(
+                (EmoteSummary emote) -> groupTagById.get(emote.id()),
+                Comparator.nullsLast(Comparator.naturalOrder())
+            ).thenComparing(BY_NAME);
         }
-        selected.sort(order);
+        selectedEmotes.sort(emoteOrder);
 
         // Only the occupied, visible slots participate in sorting.
-        Iterator<EmoteSummary> sorted = selected.iterator();
-        for (int i = 0; i < slotIds.size(); i++) {
-            if (emote(slotIds.get(i)) != null) {
-                slotIds.set(i, sorted.next().id());
+        Iterator<EmoteSummary> sortedEmotes = selectedEmotes.iterator();
+        for (int slotIndex = 0; slotIndex < slotIds.size(); slotIndex++) {
+            if (emote(slotIds.get(slotIndex)) != null) {
+                slotIds.set(slotIndex, sortedEmotes.next().id());
             }
         }
     }

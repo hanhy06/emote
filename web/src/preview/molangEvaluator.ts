@@ -7,7 +7,7 @@ import { PREVIEW_RUNTIME_QUERY_VALUES, previewRuntimeQueryFunction, usesRuntimeM
 export interface PreviewMolangContext {
   animationTimeSeconds: number;
   keyframeLerpTime: number;
-  lifeTime?: number;
+  lifeTimeSeconds?: number;
   resolveValue?: SharedValueResolverIR;
 }
 
@@ -46,9 +46,9 @@ export class PreviewMolangEvaluator {
         variables["query.value"] = context.resolveValue;
         variables["q.value"] = context.resolveValue;
       }
-      if (context.lifeTime !== undefined) {
-        variables["query.life_time"] = context.lifeTime;
-        variables["q.life_time"] = context.lifeTime;
+      if (context.lifeTimeSeconds !== undefined) {
+        variables["query.life_time"] = context.lifeTimeSeconds;
+        variables["q.life_time"] = context.lifeTimeSeconds;
       }
       return this.requireFinite(this.parser.parse(expression, variables), expression);
     } catch (error) {

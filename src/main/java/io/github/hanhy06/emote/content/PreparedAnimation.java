@@ -63,15 +63,17 @@ public final class PreparedAnimation implements PreparedEmote {
         this.operationTracks = new Track[this.nodeOrder.size()][];
         this.nodeVisibilityTracks = new Track[this.nodeOrder.size()];
         Map<String, Integer> nodeIndices = new HashMap<>();
-        for (int index = 0; index < this.nodeOrder.size(); index++) nodeIndices.put(this.nodeOrder.get(index), index);
+        for (int nodeIndex = 0; nodeIndex < this.nodeOrder.size(); nodeIndex++) {
+            nodeIndices.put(this.nodeOrder.get(nodeIndex), nodeIndex);
+        }
         List<List<String>> attachments = new ArrayList<>(this.nodeOrder.size());
         Map<String, Matrix4f> matrices = new HashMap<>();
-        for (int index = 0; index < this.orderedNodes.size(); index++) {
-            Node node = this.orderedNodes.get(index);
-            this.operationTracks[index] = new Track[node.transform().size()];
+        for (int nodeIndex = 0; nodeIndex < this.orderedNodes.size(); nodeIndex++) {
+            Node node = this.orderedNodes.get(nodeIndex);
+            this.operationTracks[nodeIndex] = new Track[node.transform().size()];
             this.attachmentVisibilityTracks.add(new HashMap<>());
             this.nbtTracks.add(new TreeMap<>());
-            this.parentIndices[index] = node.parentId() == null ? -1 : nodeIndices.get(node.parentId());
+            this.parentIndices[nodeIndex] = node.parentId() == null ? -1 : nodeIndices.get(node.parentId());
             attachments.add(node.attachments().keySet().stream().sorted().toList());
             Matrix4f matrix = new Matrix4f();
             for (Operation operation : node.transform()) {
@@ -84,23 +86,23 @@ public final class PreparedAnimation implements PreparedEmote {
                 }
                 matrix.mul(operationMatrix);
             }
-            matrices.put(this.nodeOrder.get(index), matrix);
+            matrices.put(this.nodeOrder.get(nodeIndex), matrix);
         }
         this.attachmentIds = List.copyOf(attachments);
         for (Track track : this.model.clip().tracks()) {
-            int index = nodeIndices.get(track.target().node());
-            Node node = this.orderedNodes.get(index);
+            int nodeIndex = nodeIndices.get(track.target().node());
+            Node node = this.orderedNodes.get(nodeIndex);
             if (track.channel() == Channel.VALUE) {
                 Operation operation = node.transform().stream().filter(op -> op.id().equals(track.target().operation())).findFirst().orElseThrow();
                 this.trackOperations.put(track, operation);
-                this.operationTracks[index][node.transform().indexOf(operation)] = track;
+                this.operationTracks[nodeIndex][node.transform().indexOf(operation)] = track;
             } else if (track.channel() == Channel.NBT) {
-                this.nbtTracks.get(index).put(track.target().attachment(), track);
+                this.nbtTracks.get(nodeIndex).put(track.target().attachment(), track);
             } else if (track.target().attachment() == null) {
-                this.nodeVisibilityTracks[index] = track;
+                this.nodeVisibilityTracks[nodeIndex] = track;
                 this.defaultVisibility.put(track, node.visible());
             } else {
-                this.attachmentVisibilityTracks.get(index).put(track.target().attachment(), track);
+                this.attachmentVisibilityTracks.get(nodeIndex).put(track.target().attachment(), track);
                 this.defaultVisibility.put(track, node.attachments().get(track.target().attachment()).visible());
             }
         }
@@ -158,10 +160,13 @@ public final class PreparedAnimation implements PreparedEmote {
                 if (value instanceof ExternalAttachment) continue;
                 try {
                     DisplayData data = switch (value) {
-                        case ItemAttachment item -> new DisplayData.Item(ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), item.itemStackNbt()).getOrThrow(),
+                        case ItemAttachment item -> new DisplayData.Item(
+                            ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), item.itemStackNbt()).getOrThrow(),
                             ItemDisplayContext.CODEC.parse(JsonOps.INSTANCE, new JsonPrimitive(item.displayContext())).getOrThrow());
-                        case BlockAttachment block -> new DisplayData.Block(BlockState.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), block.blockStateNbt()).getOrThrow());
-                        case TextAttachment text -> new DisplayData.Text(ComponentSerialization.CODEC.parse(registries.createSerializationContext(JsonOps.INSTANCE), text.text()).getOrThrow());
+                        case BlockAttachment block -> new DisplayData.Block(
+                            BlockState.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), block.blockStateNbt()).getOrThrow());
+                        case TextAttachment text -> new DisplayData.Text(
+                            ComponentSerialization.CODEC.parse(registries.createSerializationContext(JsonOps.INSTANCE), text.text()).getOrThrow());
                         case SkinAttachment ignored -> new DisplayData.Item(new ItemStack(Items.PLAYER_HEAD), ItemDisplayContext.NONE);
                         default -> throw new IllegalStateException("Unsupported attachment");
                     };
@@ -176,35 +181,6 @@ public final class PreparedAnimation implements PreparedEmote {
         return Map.copyOf(content);
     }
 
-
-    @Override public Map<String, EmoteAnimation.Node> nodes() { return this.model.nodes(); }
-    @Override public Map<String, Map<String, DisplayData>> displayContents() { return this.displayContents; }
-
-    public EmoteAnimation model() {
-        return this.model;
-    }
-
-    public List<String> nodeOrder() { return this.nodeOrder; }
-    public Node node(int nodeIndex) { return this.orderedNodes.get(nodeIndex); }
-    public int parentIndex(int nodeIndex) { return this.parentIndices[nodeIndex]; }
-    public List<String> attachmentIds(int nodeIndex) { return this.attachmentIds.get(nodeIndex); }
-    public @Nullable Track track(int nodeIndex, int operationIndex) { return this.operationTracks[nodeIndex][operationIndex]; }
-    public @Nullable Track visibilityTrack(int nodeIndex) { return this.nodeVisibilityTracks[nodeIndex]; }
-    public @Nullable Track visibilityTrack(int nodeIndex, String attachmentId) { return this.attachmentVisibilityTracks.get(nodeIndex).get(attachmentId); }
-    public Map<String, Track> nbtTracks(int nodeIndex) { return this.nbtTracks.get(nodeIndex); }
-    public boolean hasNbtTracks() { return this.hasNbtTracks; }
-    public boolean defaultVisibility(Track track) { return this.defaultVisibility.get(track); }
-    public Operation operation(Track track) { return this.trackOperations.get(track); }
-    public double[] baseValue(List<Double> value) { return this.baseValues.get(value); }
-    public double[] constantVector(VectorValue value) { return this.constantVectors.get(value); }
-    public Matrix4fc operationMatrix(Operation operation) { return this.operationMatrices.get(operation); }
-    public Quaternionfc operationRotation(Operation operation) { return this.operationRotations.get(operation); }
-
-    public MolangEngine.CompiledExpression expression(String path) {
-        return this.expressions.get(path);
-    }
-
-    public Set<String> queryNames() { return this.queryNames; }
 
     private static List<String> nodeOrder(Map<String, EmoteAnimation.Node> nodes) {
         List<String> result = new ArrayList<>();
@@ -230,7 +206,10 @@ public final class PreparedAnimation implements PreparedEmote {
         for (var driver : drivers) {
             List<EmoteAnimation.Value> values = new ArrayList<>();
             if (driver.value() != null) values.add(driver.value());
-            for (var key : driver.keys()) { values.add(key.pre()); values.add(key.post()); }
+            for (var key : driver.keys()) {
+                values.add(key.pre());
+                values.add(key.post());
+            }
             List<EmoteAnimation.ScalarValue> scalars = new ArrayList<>();
             for (var segment : driver.segments()) {
                 if (segment.easing() != null) scalars.add(segment.easing().parameter());
@@ -239,7 +218,10 @@ public final class PreparedAnimation implements PreparedEmote {
                 if (segment.outTangent() != null) values.add(segment.outTangent());
                 if (segment.inTangent() != null) values.add(segment.inTangent());
                 for (var handle : segment.handles()) {
-                    scalars.add(handle.outTime()); scalars.add(handle.outValue()); scalars.add(handle.inTime()); scalars.add(handle.inValue());
+                    scalars.add(handle.outTime());
+                    scalars.add(handle.outValue());
+                    scalars.add(handle.inTime());
+                    scalars.add(handle.inValue());
                 }
             }
             for (var value : values) {
@@ -248,9 +230,11 @@ public final class PreparedAnimation implements PreparedEmote {
                     if (vector.components().stream().allMatch(ConstantValue.class::isInstance)) {
                         constantVectors.put(vector, vector.components().stream().mapToDouble(component -> ((ConstantValue) component).value()).toArray());
                     }
+                } else if (value instanceof EmoteAnimation.MolangVisibility(String source, String path)) {
+                    scalars.add(new EmoteAnimation.MolangValue(source, path));
+                } else if (value instanceof EmoteAnimation.MolangNbtValue(String source, String path, List<String> _)) {
+                    scalars.add(new EmoteAnimation.MolangValue(source, path));
                 }
-                else if (value instanceof EmoteAnimation.MolangVisibility(String source, String path)) scalars.add(new EmoteAnimation.MolangValue(source, path));
-                else if (value instanceof EmoteAnimation.MolangNbtValue(String source, String path, List<String> _)) scalars.add(new EmoteAnimation.MolangValue(source, path));
             }
             for (var scalar : scalars) {
                 if (scalar instanceof EmoteAnimation.MolangValue(String source, String path)) compileExpression(result, source, path, false);
@@ -271,7 +255,9 @@ public final class PreparedAnimation implements PreparedEmote {
         try {
             var expression = MolangEngine.INSTANCE.compile(source);
             MolangQueryCatalog.validate(expression, path);
-            if (!allowPersistentWrites && expression.assignsPersistentVariables()) throw new IllegalArgumentException(path + " must not assign persistent variables");
+            if (!allowPersistentWrites && expression.assignsPersistentVariables()) {
+                throw new IllegalArgumentException(path + " must not assign persistent variables");
+            }
             result.put(path, expression);
         } catch (MolangEngine.MolangCompileException e) {
             throw new IllegalArgumentException(path + " contains invalid Molang", e);
@@ -280,12 +266,18 @@ public final class PreparedAnimation implements PreparedEmote {
 
     private void requireSupportedPlayback() {
         var playback = model.settings().playback();
-        if (playback.mode() == EmoteAnimation.PlaybackMode.SERVER_SYNC && (model.clip().clock() != null || model.molang().tick() != null
-            || !(playback.startDelay() instanceof EmoteAnimation.ConstantValue) || !(playback.loopDelay() instanceof EmoteAnimation.ConstantValue))) {
+        if (playback.mode() == EmoteAnimation.PlaybackMode.SERVER_SYNC
+            && (model.clip().clock() != null || model.molang().tick() != null
+            || !(playback.startDelay() instanceof EmoteAnimation.ConstantValue)
+            || !(playback.loopDelay() instanceof EmoteAnimation.ConstantValue))) {
             throw new IllegalArgumentException("$.animation.playback: server_sync requires reconstructible clock and state");
         }
         var events = model.clip().events();
-        Map<String, List<EmoteAnimation.Event>> phases = Map.of("start", events.start(), "timeline", events.timeline().stream().map(EmoteAnimation.TimelineEvent::event).toList(), "loop", events.loop(), "stop", events.stop());
+        Map<String, List<EmoteAnimation.Event>> phases = Map.of(
+            "start", events.start(),
+            "timeline", events.timeline().stream().map(EmoteAnimation.TimelineEvent::event).toList(),
+            "loop", events.loop(),
+            "stop", events.stop());
         phases.forEach((phase, actions) -> {
             for (int index = 0; index < actions.size(); index++) {
                 if (actions.get(index).externalKey() != null) throw new IllegalArgumentException("$.animation.events." + phase + "[" + index + "].action: no resolver for external action " + actions.get(index).externalKey());
@@ -295,13 +287,15 @@ public final class PreparedAnimation implements PreparedEmote {
         for (String id : this.nodeOrder) {
             var node = model.nodes().get(id);
             boolean parentUnknown = node.parentId() != null && unknownOrientations.contains(node.parentId());
-            if (parentUnknown && (node.inherit().rotation() == EmoteAnimation.RotationInheritance.ENTITY || !node.inherit().scale())) {
+            if (parentUnknown
+                && (node.inherit().rotation() == EmoteAnimation.RotationInheritance.ENTITY || !node.inherit().scale())) {
                 throw new IllegalArgumentException("$.nodes." + id + ".inherit requires orientation unavailable from a matrix ancestor");
             }
             if (parentUnknown || node.transform().stream().anyMatch(op -> op.op() == EmoteAnimation.OperationType.MATRIX)) unknownOrientations.add(id);
         }
         for (var track : model.clip().tracks()) {
-            if (playback.mode() == EmoteAnimation.PlaybackMode.SERVER_SYNC && track.driver().keys().stream().anyMatch(key -> key.post() instanceof EmoteAnimation.MolangNbtValue)) {
+            if (playback.mode() == EmoteAnimation.PlaybackMode.SERVER_SYNC
+                && track.driver().keys().stream().anyMatch(key -> key.post() instanceof EmoteAnimation.MolangNbtValue)) {
                 throw new IllegalArgumentException("$.animation.playback: server_sync cannot reconstruct dynamic NBT");
             }
         }
@@ -405,5 +399,34 @@ public final class PreparedAnimation implements PreparedEmote {
         }
         return matrix;
     }
+
+    @Override public Map<String, EmoteAnimation.Node> nodes() { return this.model.nodes(); }
+    @Override public Map<String, Map<String, DisplayData>> displayContents() { return this.displayContents; }
+
+    public EmoteAnimation model() {
+        return this.model;
+    }
+
+    public List<String> nodeOrder() { return this.nodeOrder; }
+    public Node node(int nodeIndex) { return this.orderedNodes.get(nodeIndex); }
+    public int parentIndex(int nodeIndex) { return this.parentIndices[nodeIndex]; }
+    public List<String> attachmentIds(int nodeIndex) { return this.attachmentIds.get(nodeIndex); }
+    public @Nullable Track track(int nodeIndex, int operationIndex) { return this.operationTracks[nodeIndex][operationIndex]; }
+    public @Nullable Track visibilityTrack(int nodeIndex) { return this.nodeVisibilityTracks[nodeIndex]; }
+    public @Nullable Track visibilityTrack(int nodeIndex, String attachmentId) { return this.attachmentVisibilityTracks.get(nodeIndex).get(attachmentId); }
+    public Map<String, Track> nbtTracks(int nodeIndex) { return this.nbtTracks.get(nodeIndex); }
+    public boolean hasNbtTracks() { return this.hasNbtTracks; }
+    public boolean defaultVisibility(Track track) { return this.defaultVisibility.get(track); }
+    public Operation operation(Track track) { return this.trackOperations.get(track); }
+    public double[] baseValue(List<Double> value) { return this.baseValues.get(value); }
+    public double[] constantVector(VectorValue value) { return this.constantVectors.get(value); }
+    public Matrix4fc operationMatrix(Operation operation) { return this.operationMatrices.get(operation); }
+    public Quaternionfc operationRotation(Operation operation) { return this.operationRotations.get(operation); }
+
+    public MolangEngine.CompiledExpression expression(String path) {
+        return this.expressions.get(path);
+    }
+
+    public Set<String> queryNames() { return this.queryNames; }
 
 }
