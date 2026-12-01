@@ -30,9 +30,14 @@ public final class PreparedSequence implements PreparedEmote {
         this.model = loaded.model();
         this.sourcePath = loaded.sourcePath();
         this.steps = List.copyOf(steps);
-        PreparedAnimation first = steps.stream().filter(AnimationStep.class::isInstance).map(AnimationStep.class::cast)
-            .flatMap(step -> step.choices().stream()).filter(AnimationChoice.class::isInstance)
-            .map(AnimationChoice.class::cast).map(AnimationChoice::animation).findFirst()
+        PreparedAnimation first = steps.stream()
+            .filter(AnimationStep.class::isInstance)
+            .map(AnimationStep.class::cast)
+            .flatMap(step -> step.choices().stream())
+            .filter(AnimationChoice.class::isInstance)
+            .map(AnimationChoice.class::cast)
+            .map(AnimationChoice::animation)
+            .findFirst()
             .orElseThrow(() -> new IllegalArgumentException("Sequence must reference at least one animation"));
         this.rotationDeadzone = first.rotationDeadzone();
         Set<SkinBinding> skinBindings = new LinkedHashSet<>();
@@ -49,7 +54,9 @@ public final class PreparedSequence implements PreparedEmote {
                 for (String id : animation.nodeOrder()) {
                     EmoteAnimation.Node node = animation.nodes().get(id);
                     EmoteAnimation.Node existing = nodes.putIfAbsent(id, node);
-                    if (existing != null && !existing.attachments().equals(node.attachments())) throw new IllegalArgumentException("Sequence animations must use compatible nodes: " + first.id() + " and " + animation.id());
+                    if (existing != null && !existing.attachments().equals(node.attachments())) {
+                        throw new IllegalArgumentException("Sequence animations must use compatible nodes: " + first.id() + " and " + animation.id());
+                    }
                     contents.putIfAbsent(id, animation.displayContents().get(id));
                     Matrix4f world = new Matrix4f(animation.defaultMatrix(id));
                     if (node.parentId() != null) world.set(worldMatrices.get(node.parentId())).mul(animation.defaultMatrix(id));
@@ -125,10 +132,12 @@ public final class PreparedSequence implements PreparedEmote {
                 continue;
             }
             AnimationStep animationStep = (AnimationStep) step;
-            if (animationStep.choices().size() != 1 || !(animationStep.choices().getFirst() instanceof AnimationChoice choice)) return null;
+            if (animationStep.choices().size() != 1
+                || !(animationStep.choices().getFirst() instanceof AnimationChoice choice)) return null;
             var animation = choice.animation().model();
             var playback = animation.settings().playback();
-            if (animation.clip().clock() != null || !(playback.startDelay() instanceof EmoteAnimation.ConstantValue(double startDelay))
+            if (animation.clip().clock() != null
+                || !(playback.startDelay() instanceof EmoteAnimation.ConstantValue(double startDelay))
                 || !(playback.loopDelay() instanceof EmoteAnimation.ConstantValue(double loopDelay))) return null;
             long repeat = animationStep.repeat();
             durationTicks += repeat * ((long) startDelay + animation.clip().durationTicks());

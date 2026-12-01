@@ -5,6 +5,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
+/** Outcome of a playback request. */
 public sealed interface PlayResult {
     record Success(Playback playback) implements PlayResult {
         public Success {
@@ -34,6 +35,7 @@ public sealed interface PlayResult {
         return this instanceof Success;
     }
 
+    /** Returns the failure message, or null for a successful result. */
     default @Nullable Component errorMessage() {
         return this instanceof Failure failure ? failure.errorMessage() : null;
     }

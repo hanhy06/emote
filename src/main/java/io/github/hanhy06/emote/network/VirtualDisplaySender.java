@@ -31,8 +31,9 @@ import java.util.zip.Deflater;
 public final class VirtualDisplaySender {
     public static final VirtualDisplaySender INSTANCE = new VirtualDisplaySender();
 
-    private boolean warnedAboutEncodingFailure;
     private final Map<ServerGamePacketListenerImpl, Delivery> deliveries = new HashMap<>();
+
+    private boolean warnedAboutEncodingFailure;
     private @Nullable WireEncoder encoder;
     private Set<Integer> poseFields = Set.of();
     private volatile boolean pendingDeliveries;
@@ -90,22 +91,22 @@ public final class VirtualDisplaySender {
         return false;
     }
 
-    byte @Nullable [] frame(DisplayPacket packet, int threshold) {
+    byte @Nullable [] frame(DisplayPacket packet, int compressionThreshold) {
         if (!packet.shareable || packet.serializationFailed) return null;
-        if (threshold == packet.firstThreshold) return packet.firstFrame;
-        if (packet.firstThreshold == Integer.MIN_VALUE) {
-            packet.firstThreshold = threshold;
-            return packet.firstFrame = encode(packet, threshold);
+        if (compressionThreshold == packet.firstCompressionThreshold) return packet.firstFrame;
+        if (packet.firstCompressionThreshold == Integer.MIN_VALUE) {
+            packet.firstCompressionThreshold = compressionThreshold;
+            return packet.firstFrame = encode(packet, compressionThreshold);
         }
         if (packet.otherFrames == null) packet.otherFrames = new HashMap<>();
-        if (!packet.otherFrames.containsKey(threshold)) packet.otherFrames.put(threshold, encode(packet, threshold));
-        return packet.otherFrames.get(threshold);
+        if (!packet.otherFrames.containsKey(compressionThreshold)) packet.otherFrames.put(compressionThreshold, encode(packet, compressionThreshold));
+        return packet.otherFrames.get(compressionThreshold);
     }
 
-    private byte @Nullable [] encode(DisplayPacket packet, int threshold) {
+    private byte @Nullable [] encode(DisplayPacket packet, int compressionThreshold) {
         try {
             if (packet.payloads == null) packet.payloads = this.encoder.serialize(packet.packet());
-            return this.encoder.frame(packet.payloads, threshold);
+            return this.encoder.frame(packet.payloads, compressionThreshold);
         } catch (RuntimeException exception) {
             if (packet.payloads == null) packet.serializationFailed = true;
             if (!this.warnedAboutEncodingFailure) {
@@ -124,7 +125,7 @@ public final class VirtualDisplaySender {
 
     public void send(Map<ServerGamePacketListenerImpl, List<DisplayPacket>> updates) {
         this.deliveries.values().removeIf(delivery -> !delivery.isCurrent());
-        Map<BatchKey, WriteBatch> shared = new HashMap<>();
+        Map<BatchKey, WriteBatch> sharedBatches = new HashMap<>();
         Map<ClientboundSetEntityDataPacket, DisplayPacket> mergedMetadata = new HashMap<>();
         updates.forEach((viewer, packets) -> {
             Delivery delivery = this.deliveries.get(viewer);
@@ -138,90 +139,27 @@ public final class VirtualDisplaySender {
                 if (!delivery.isCurrent()) return;
                 this.deliveries.put(viewer, delivery);
             }
-            if (delivery.pending.isEmpty() && delivery.canWrite()) delivery.submit(packets, shared);
-            else delivery.pending.addAll(packets);
-        });
-        for (Iterator<Delivery> deliveries = this.deliveries.values().iterator(); deliveries.hasNext();) {
-            Delivery delivery = deliveries.next();
-            if (!delivery.pending.isEmpty() && delivery.canWrite()) {
-                delivery.submit(delivery.pending.drain(packet -> mergedMetadata.computeIfAbsent(packet, this::packet)), shared);
+            if (delivery.pendingPackets.isEmpty() && delivery.canWrite()) {
+                delivery.submit(packets, sharedBatches);
+            } else {
+                delivery.pendingPackets.addAll(packets);
             }
-            if (delivery.pending.isEmpty() && !delivery.scheduled) deliveries.remove();
+        });
+        for (Iterator<Delivery> iterator = this.deliveries.values().iterator(); iterator.hasNext();) {
+            Delivery delivery = iterator.next();
+            if (!delivery.pendingPackets.isEmpty() && delivery.canWrite()) {
+                delivery.submit(delivery.pendingPackets.drain(packet -> mergedMetadata.computeIfAbsent(packet, this::packet)), sharedBatches);
+            }
+            if (delivery.pendingPackets.isEmpty() && !delivery.writeScheduled) iterator.remove();
         }
         this.pendingDeliveries = !this.deliveries.isEmpty();
     }
 
-    private final class Delivery {
-        private final ServerGamePacketListenerImpl viewer;
-        private final Connection connection;
-        private final SocketConnection transport;
-        private final Channel channel;
-        private final int epoch;
-        private final DisplayPacketQueue pending = new DisplayPacketQueue();
-        private volatile boolean scheduled;
-
-        private Delivery(ServerGamePacketListenerImpl viewer, Connection connection) {
-            this.viewer = viewer;
-            this.connection = connection;
-            this.transport = (SocketConnection) connection;
-            this.channel = this.transport.emote$channel();
-            this.epoch = this.transport.emote$displayEpoch();
-        }
-
-        private boolean isCurrent() {
-            return this.channel.isActive() && this.connection.getPacketListener() == this.viewer && this.epoch == this.transport.emote$displayEpoch();
-        }
-
-        private boolean canWrite() {
-            return !this.scheduled && this.channel.isWritable();
-        }
-
-        private void submit(List<DisplayPacket> packets, Map<BatchKey, WriteBatch> shared) {
-            int compression = this.transport.emote$compressionThreshold();
-            WriteBatch batch = shared.computeIfAbsent(new BatchKey(compression, packets), key -> prepareBatch(key.packets(), key.compression()));
-            this.scheduled = true;
-            this.channel.eventLoop().execute(() -> {
-                try {
-                    if (isCurrent()) write(batch, compression);
-                } finally {
-                    this.scheduled = false;
-                }
-            });
-        }
-
-        private void write(WriteBatch batch, int compression) {
-            var prepender = this.transport.emote$compressionThreshold() == compression ? compatiblePrepender(this.channel, compression) : null;
-            if (prepender == null) {
-                for (Packet<?> packet : batch.packets()) this.viewer.send(packet);
-                return;
-            }
-            boolean encrypted = this.channel.pipeline().get("encrypt") != null;
-            boolean needsFlush = false;
-            for (WireWrite write : batch.writes()) {
-                if (write.packet() != null) {
-                    this.viewer.send(write.packet());
-                    needsFlush = false;
-                } else {
-                    this.transport.emote$countDisplayPackets(write.packetCount());
-                    writeFrame(prepender, write.frame(), encrypted);
-                    needsFlush = true;
-                }
-            }
-            if (needsFlush) prepender.flush();
-        }
-    }
-
-    private record BatchKey(int compression, List<DisplayPacket> packets) {}
-
-    private record WireWrite(byte @Nullable [] frame, @Nullable Packet<?> packet, int packetCount) {}
-
-    private record WriteBatch(List<Packet<?>> packets, List<WireWrite> writes) {}
-
-    private WriteBatch prepareBatch(List<DisplayPacket> packets, int compression) {
+    private WriteBatch prepareBatch(List<DisplayPacket> packets, int compressionThreshold) {
         List<WireWrite> writes = new ArrayList<>();
         List<byte[]> frames = new ArrayList<>();
         for (DisplayPacket packet : packets) {
-            byte[] frame = frame(packet, compression);
+            byte[] frame = frame(packet, compressionThreshold);
             if (frame == null) {
                 if (!frames.isEmpty()) writes.add(join(frames));
                 frames.clear();
@@ -247,17 +185,22 @@ public final class VirtualDisplaySender {
         return new WireWrite(joined, null, frames.size());
     }
 
-    private static @Nullable ChannelHandlerContext compatiblePrepender(Channel channel, int threshold) {
+    private static @Nullable ChannelHandlerContext compatiblePrepender(Channel channel, int compressionThreshold) {
         var pipeline = channel.pipeline();
         var prepender = pipeline.context("prepender");
         if (prepender == null || !(prepender.handler().getClass() == Varint21LengthFieldPrepender.class
-            || kryptonHandler(prepender.handler(), "pipeline.MinecraftVarintPrepender"))) return null;
+            || kryptonHandler(prepender.handler(), "pipeline.MinecraftVarintPrepender"))) {
+            return null;
+        }
         var encoder = pipeline.get("encoder");
         if (!(encoder instanceof PacketEncoder<?> && ((EncoderProtocol) encoder).emote$protocol() == ConnectionProtocol.PLAY)) return null;
-        var compression = pipeline.get("compress");
-        if (threshold < 0 ? compression != null
-            : !(compression instanceof CompressionEncoder vanilla && compression.getClass() == CompressionEncoder.class
-                && vanilla.getThreshold() == threshold || kryptonHandler(compression, "compression.MinecraftCompressEncoder"))) return null;
+        var compressionEncoder = pipeline.get("compress");
+        if (compressionThreshold < 0
+            ? compressionEncoder != null
+            : !(compressionEncoder instanceof CompressionEncoder vanilla && compressionEncoder.getClass() == CompressionEncoder.class
+                && vanilla.getThreshold() == compressionThreshold || kryptonHandler(compressionEncoder, "compression.MinecraftCompressEncoder"))) {
+            return null;
+        }
 
         boolean afterPrepender = false;
         for (String name : pipeline.names()) {
@@ -292,6 +235,76 @@ public final class VirtualDisplaySender {
         prepender.write(bytes);
     }
 
+    private final class Delivery {
+        private final ServerGamePacketListenerImpl viewer;
+        private final Connection connection;
+        private final SocketConnection transport;
+        private final Channel channel;
+        private final int displayEpoch;
+        private final DisplayPacketQueue pendingPackets = new DisplayPacketQueue();
+        private volatile boolean writeScheduled;
+
+        private Delivery(ServerGamePacketListenerImpl viewer, Connection connection) {
+            this.viewer = viewer;
+            this.connection = connection;
+            this.transport = (SocketConnection) connection;
+            this.channel = this.transport.emote$channel();
+            this.displayEpoch = this.transport.emote$displayEpoch();
+        }
+
+        private boolean isCurrent() {
+            return this.channel.isActive()
+                && this.connection.getPacketListener() == this.viewer
+                && this.displayEpoch == this.transport.emote$displayEpoch();
+        }
+
+        private boolean canWrite() {
+            return !this.writeScheduled && this.channel.isWritable();
+        }
+
+        private void submit(List<DisplayPacket> packets, Map<BatchKey, WriteBatch> sharedBatches) {
+            int compressionThreshold = this.transport.emote$compressionThreshold();
+            WriteBatch batch = sharedBatches.computeIfAbsent(
+                new BatchKey(compressionThreshold, packets), key -> prepareBatch(key.packets(), key.compressionThreshold()));
+            this.writeScheduled = true;
+            this.channel.eventLoop().execute(() -> {
+                try {
+                    if (isCurrent()) write(batch, compressionThreshold);
+                } finally {
+                    this.writeScheduled = false;
+                }
+            });
+        }
+
+        private void write(WriteBatch batch, int compressionThreshold) {
+            var prepender = this.transport.emote$compressionThreshold() == compressionThreshold
+                ? compatiblePrepender(this.channel, compressionThreshold) : null;
+            if (prepender == null) {
+                for (Packet<?> packet : batch.packets()) this.viewer.send(packet);
+                return;
+            }
+            boolean encrypted = this.channel.pipeline().get("encrypt") != null;
+            boolean needsFlush = false;
+            for (WireWrite write : batch.writes()) {
+                if (write.packet() != null) {
+                    this.viewer.send(write.packet());
+                    needsFlush = false;
+                } else {
+                    this.transport.emote$countDisplayPackets(write.packetCount());
+                    writeFrame(prepender, write.frame(), encrypted);
+                    needsFlush = true;
+                }
+            }
+            if (needsFlush) prepender.flush();
+        }
+    }
+
+    private record BatchKey(int compressionThreshold, List<DisplayPacket> packets) {}
+
+    private record WireWrite(byte @Nullable [] frame, @Nullable Packet<?> packet, int packetCount) {}
+
+    private record WriteBatch(List<Packet<?>> packets, List<WireWrite> writes) {}
+
     public interface EncoderProtocol {
         ConnectionProtocol emote$protocol();
     }
@@ -310,7 +323,7 @@ public final class VirtualDisplaySender {
         private final long poseKey;
         private @Nullable List<WirePayload> payloads;
         private boolean serializationFailed;
-        private int firstThreshold = Integer.MIN_VALUE;
+        private int firstCompressionThreshold = Integer.MIN_VALUE;
         private byte @Nullable [] firstFrame;
         private @Nullable Map<Integer, byte[]> otherFrames;
 
@@ -358,19 +371,19 @@ public final class VirtualDisplaySender {
             return new WirePayload(ByteBufUtil.getBytes(this.payload));
         }
 
-        private byte[] frame(List<WirePayload> packets, int threshold) {
+        private byte[] frame(List<WirePayload> packets, int compressionThreshold) {
             this.framed.clear();
-            for (WirePayload packet : packets) writePacket(packet, threshold);
+            for (WirePayload packet : packets) writePacket(packet, compressionThreshold);
             return ByteBufUtil.getBytes(this.framed);
         }
 
-        private void writePacket(WirePayload packet, int threshold) {
+        private void writePacket(WirePayload packet, int compressionThreshold) {
             int length = packet.bytes.length;
-            if (threshold >= 0 && length > 8_388_608) throw new IllegalArgumentException("Display packet exceeds the compression size limit: " + length);
-            boolean deflated = threshold >= 0 && length >= threshold;
+            if (compressionThreshold >= 0 && length > 8_388_608) throw new IllegalArgumentException("Display packet exceeds the compression size limit: " + length);
+            boolean deflated = compressionThreshold >= 0 && length >= compressionThreshold;
             if (deflated && packet.compressed == null) packet.compressed = compress(packet.bytes);
             byte[] body = deflated ? packet.compressed : packet.bytes;
-            int uncompressedPrefix = threshold >= 0 && !deflated ? 1 : 0;
+            int uncompressedPrefix = compressionThreshold >= 0 && !deflated ? 1 : 0;
             int bodySize = body.length + uncompressedPrefix;
             int lengthPrefix = VarInt.getByteSize(bodySize);
             if (lengthPrefix > 3) throw new IllegalArgumentException("Display packet exceeds the frame size limit: " + bodySize);

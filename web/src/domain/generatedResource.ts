@@ -23,11 +23,13 @@ export function referencedItemModelResources(ir: AnimationIR): Set<string> {
       references.add(itemModelResourcePath(separator < 0 ? "minecraft" : location.slice(0, separator), location.slice(separator + 1)));
     }
   };
-  for (const node of Object.values(ir.nodes)) for (const attachment of Object.values(node.attachments ?? {})) {
-    if (attachment.type === "item_display") collect(readItemStack(attachment.item_stack_snbt));
-    if (attachment.entity_snbt) {
-      const item = readDisplayNbt(attachment.entity_snbt).itemStack;
-      if (item) collect(item);
+  for (const node of Object.values(ir.nodes)) {
+    for (const attachment of Object.values(node.attachments ?? {})) {
+      if (attachment.type === "item_display") collect(readItemStack(attachment.item_stack_snbt));
+      if (attachment.entity_snbt) {
+        const item = readDisplayNbt(attachment.entity_snbt).itemStack;
+        if (item) collect(item);
+      }
     }
   }
   for (const track of ir.animation.tracks) {

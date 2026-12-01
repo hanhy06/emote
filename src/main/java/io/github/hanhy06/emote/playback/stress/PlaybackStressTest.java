@@ -25,8 +25,8 @@ import static io.github.hanhy06.emote.playback.stress.StressTestTiming.ThreadRol
 public final class PlaybackStressTest {
     public static final int DEFAULT_INSTANCE_COUNT = 50;
     public static final int MAX_INSTANCE_COUNT = 1_000;
-    static final int MIN_INITIAL_TICK = 80;
-    static final int MAX_INITIAL_TICK = 175;
+    static final int MIN_INITIAL_CYCLE_TICK = 80;
+    static final int MAX_INITIAL_CYCLE_TICK = 175;
     private static final long RANDOM_SEED = 0xE607EL;
 
     private final VirtualDisplayTracker displays;
@@ -42,62 +42,68 @@ public final class PlaybackStressTest {
         ServerLevel level,
         Vec3 origin,
         float yaw,
-        List<PreparedAnimation> emotes,
-        int durationTicks,
+        List<PreparedAnimation> animations,
+        int durationServerTicks,
         int instanceCount,
         @Nullable Map<String, Map<PlayerSkinRegion, String>> preparedSkin,
         Consumer<PlaybackStressTestReport> completion
     ) {
-        if (emotes.isEmpty()) {
+        if (animations.isEmpty()) {
             throw new IllegalArgumentException("At least one emote is required for a stress test");
         }
         if (instanceCount < 1 || instanceCount > MAX_INSTANCE_COUNT) {
             throw new IllegalArgumentException("Stress-test instance count is out of range: " + instanceCount);
         }
-        if (durationTicks < 1) {
+        if (durationServerTicks < 1) {
             throw new IllegalArgumentException("Stress-test duration must be at least one tick");
         }
 
         Random random = new Random(RANDOM_SEED);
-        List<PreparedAnimation> selection = createRandomizedSelection(emotes, random, instanceCount);
-        return startSelection(level, origin, yaw, selection, durationTicks, preparedSkin, completion, random);
+        List<PreparedAnimation> selectedAnimations = createRandomizedSelection(animations, random, instanceCount);
+        return startSelection(
+            level, origin, yaw, selectedAnimations, durationServerTicks, preparedSkin, completion, random
+        );
     }
 
     public StartResult startByDisplayCount(
         ServerLevel level,
         Vec3 origin,
         float yaw,
-        List<PreparedAnimation> emotes,
-        int durationTicks,
+        List<PreparedAnimation> animations,
+        int durationServerTicks,
         int targetDisplayEntityCount,
         @Nullable Map<String, Map<PlayerSkinRegion, String>> preparedSkin,
         Consumer<PlaybackStressTestReport> completion
     ) {
-        if (emotes.isEmpty()) {
+        if (animations.isEmpty()) {
             throw new IllegalArgumentException("At least one emote is required for a stress test");
         }
         if (targetDisplayEntityCount < 1) {
             throw new IllegalArgumentException("Stress-test display count must be positive");
         }
         Random random = new Random(RANDOM_SEED);
-        List<PreparedAnimation> selection = createDisplayLimitedSelection(emotes, random, targetDisplayEntityCount, PreparedAnimation::displayEntityCount);
-        if (selection.isEmpty()) {
+        List<PreparedAnimation> selectedAnimations = createDisplayLimitedSelection(
+            animations, random, targetDisplayEntityCount, PreparedAnimation::displayEntityCount
+        );
+        if (selectedAnimations.isEmpty()) {
             throw new IllegalArgumentException("No registered emote fits within the requested display count: " + targetDisplayEntityCount);
         }
-        return startSelection(level, origin, yaw, selection, durationTicks, preparedSkin, completion, random);
+        return startSelection(
+            level, origin, yaw, selectedAnimations, durationServerTicks, preparedSkin, completion, random
+        );
     }
 
     private StartResult startSelection(
         ServerLevel level,
         Vec3 origin,
         float yaw,
-        List<PreparedAnimation> selection,
-        int durationTicks,
+        List<PreparedAnimation> selectedAnimations,
+        int durationServerTicks,
         @Nullable Map<String, Map<PlayerSkinRegion, String>> preparedSkin,
         Consumer<PlaybackStressTestReport> completion,
         Random random
     ) {
-        if (durationTicks < 1) {
+        if (durationServerTicks < 1) {
             throw new IllegalArgumentException("Stress-test duration must be at least one tick");
         }
 
@@ -105,23 +111,29 @@ public final class PlaybackStressTest {
         StressTestTiming timing = new StressTestTiming();
         timing.begin(SETUP);
         int startedServerTick = EmoteMod.SERVER.getTickCount();
-        long baselineTickNanos = EmoteMod.SERVER.getAverageTickTimeNanos();
-        int instanceCount = selection.size();
+        long baselineServerTickNanos = EmoteMod.SERVER.getAverageTickTimeNanos();
+        int instanceCount = selectedAnimations.size();
         List<StressTestInstance> instances = new ArrayList<>(instanceCount);
         int displayEntityCount = 0;
         try {
             for (int index = 0; index < instanceCount; index++) {
-                PreparedAnimation emote = selection.get(index);
-                PlaybackScene scene = PlaybackScene.create(level, RootTransform.create(gridPosition(origin, index, instanceCount), yaw), emote, this.displays);
-                EmotePlayback playback = new EmotePlayback(emote, MolangQuerySource.EMPTY, random);
-                instances.add(new StressTestInstance(emote, scene, playback, initialTick(random, index)));
+                PreparedAnimation animation = selectedAnimations.get(index);
+                PlaybackScene scene = PlaybackScene.create(
+                    level, RootTransform.create(gridPosition(origin, index, instanceCount), yaw),
+                    animation, this.displays
+                );
+                EmotePlayback playback = new EmotePlayback(animation, MolangQuerySource.EMPTY, random);
+                instances.add(new StressTestInstance(animation, scene, playback, initialCycleTick(random, index)));
                 if (preparedSkin != null) scene.setSkins(preparedSkin);
-                scene.applyAnimationSkin(emote.id());
+                scene.applyAnimationSkin(animation.id());
                 displayEntityCount += scene.displayEntityCount();
             }
         } catch (RuntimeException exception) {
-            try { instances.forEach(StressTestInstance::close); }
-            finally { timing.finish(); }
+            try {
+                instances.forEach(StressTestInstance::close);
+            } finally {
+                timing.finish();
+            }
             throw exception;
         } finally {
             timing.end(SETUP);
@@ -131,11 +143,11 @@ public final class PlaybackStressTest {
             instances,
             instanceCount,
             displayEntityCount,
-            durationTicks,
+            durationServerTicks,
             completion,
             timing,
             startedServerTick,
-            baselineTickNanos
+            baselineServerTickNanos
         );
         return new StartResult(instances.size(), displayEntityCount);
     }
@@ -145,10 +157,13 @@ public final class PlaybackStressTest {
         this.session = null;
         if (current == null) return null;
         current.timing.begin(CLEANUP);
-        long[] durations;
-        try { current.instances.forEach(StressTestInstance::close); }
-        finally { durations = current.timing.finish(); }
-        return current.createReport(durations);
+        long[] phaseDurationsNanos;
+        try {
+            current.instances.forEach(StressTestInstance::close);
+        } finally {
+            phaseDurationsNanos = current.timing.finish();
+        }
+        return current.createReport(phaseDurationsNanos);
     }
 
     public int displayEntityCount() {
@@ -166,7 +181,7 @@ public final class PlaybackStressTest {
         }
 
         current.instances.removeIf(instance -> {
-            if (!instance.emote.id().equals(id)) {
+            if (!instance.animation.id().equals(id)) {
                 return false;
             }
             current.closeInstance(instance);
@@ -191,18 +206,19 @@ public final class PlaybackStressTest {
                 try {
                     instance.scene.preparePlacement(instance.scene.root(), 0);
                     if (instance.restart) {
-                        instance.playback = new EmotePlayback(instance.emote, MolangQuerySource.EMPTY, RandomGenerator.getDefault());
+                        instance.playback = new EmotePlayback(instance.animation, MolangQuerySource.EMPTY, RandomGenerator.getDefault());
                         instance.frame = instance.playback.prepareStart(instance.scene);
                         instance.restart = false;
-                    } else if (!instance.added) {
-                        instance.frame = prepareInitialFrame(instance.playback, instance.scene, instance.emote.model(), instance.initialTick);
+                    } else if (!instance.sceneAdded) {
+                        instance.frame = prepareInitialFrame(
+                            instance.playback, instance.scene, instance.animation.model(), instance.initialCycleTick
+                        );
                     } else {
                         instance.frame = instance.playback.prepareAdvance();
                     }
                     frames.add(instance);
-                }
-                catch (RuntimeException exception) {
-                    EmoteMod.LOGGER.warn("Failed to prepare stress test emote {}", instance.emote.id(), exception);
+                } catch (RuntimeException exception) {
+                    EmoteMod.LOGGER.warn("Failed to prepare stress test emote {}", instance.animation.id(), exception);
                     current.closeInstance(instance);
                     iterator.remove();
                     current.failedInstances++;
@@ -210,7 +226,9 @@ public final class PlaybackStressTest {
             }
             this.frameInstances = List.copyOf(frames);
             return !frames.isEmpty();
-        } finally { current.timing.end(MAIN); }
+        } finally {
+            current.timing.end(MAIN);
+        }
     }
 
     public void calculateFrames() {
@@ -219,10 +237,15 @@ public final class PlaybackStressTest {
         current.timing.begin(WORKER);
         try {
             for (StressTestInstance instance : this.frameInstances) {
-                try { instance.frame.calculate(); }
-                catch (RuntimeException exception) { instance.frameError = exception; }
+                try {
+                    instance.frame.calculate();
+                } catch (RuntimeException exception) {
+                    instance.frameError = exception;
+                }
             }
-        } finally { current.timing.end(WORKER); }
+        } finally {
+            current.timing.end(WORKER);
+        }
     }
 
     public void failFrames(RuntimeException exception) {
@@ -246,20 +269,22 @@ public final class PlaybackStressTest {
                     instance.scene.applyPlacement();
                     instance.frame.apply();
                     instance.frameApplied = true;
-                    if (!instance.added) {
+                    if (!instance.sceneAdded) {
                         instance.scene.add();
-                        instance.added = true;
+                        instance.sceneAdded = true;
                     }
                 } catch (RuntimeException exception) {
                     if (!instance.frameApplied) instance.frame.discard();
                     failInstance(current, instance, exception);
                 }
             }
-        } finally { current.timing.end(MAIN); }
+        } finally {
+            current.timing.end(MAIN);
+        }
     }
 
     private void failInstance(Session current, StressTestInstance instance, RuntimeException exception) {
-        EmoteMod.LOGGER.warn("Failed to run stress test emote {}", instance.emote.id(), exception);
+        EmoteMod.LOGGER.warn("Failed to run stress test emote {}", instance.animation.id(), exception);
         current.closeInstance(instance);
         current.instances.remove(instance);
         current.failedInstances++;
@@ -272,7 +297,7 @@ public final class PlaybackStressTest {
         releaseFrames();
     }
 
-    public void tick(long endTickStartedNanos) {
+    public void tick(long endTickStartNanos) {
         Session current = this.frameSession;
         if (current == null || current != this.session) {
             releaseFrames();
@@ -295,9 +320,9 @@ public final class PlaybackStressTest {
             releaseFrames();
         }
         if (current != this.session) return;
-        current.recordCompletedServerTick(System.nanoTime() - endTickStartedNanos);
-        current.completedTicks++;
-        if (current.completedTicks >= current.durationTicks) {
+        current.recordCompletedServerTick(System.nanoTime() - endTickStartNanos);
+        current.completedServerTicks++;
+        if (current.completedServerTicks >= current.durationServerTicks) {
             PlaybackStressTestReport report = stop();
             if (report != null) current.completion.accept(report);
         }
@@ -361,43 +386,48 @@ public final class PlaybackStressTest {
         return List.copyOf(selection);
     }
 
-    public record StartResult(int instanceCount, int displayEntityCount) {
-    }
-
-    static int initialTick(Random random, int index) {
+    static int initialCycleTick(Random random, int index) {
         return switch (index) {
-            case 0 -> MIN_INITIAL_TICK;
-            case 1 -> MAX_INITIAL_TICK;
-            default -> random.nextInt(MIN_INITIAL_TICK, MAX_INITIAL_TICK + 1);
+            case 0 -> MIN_INITIAL_CYCLE_TICK;
+            case 1 -> MAX_INITIAL_CYCLE_TICK;
+            default -> random.nextInt(MIN_INITIAL_CYCLE_TICK, MAX_INITIAL_CYCLE_TICK + 1);
         };
     }
 
-    private EmotePlayback.Frame prepareInitialFrame(EmotePlayback playback, EmotePlayback.PoseTarget target, EmoteAnimation animation, int requestedTick) {
-        int initialTick = requestedTick;
+    private EmotePlayback.Frame prepareInitialFrame(
+        EmotePlayback playback,
+        EmotePlayback.PoseTarget target,
+        EmoteAnimation animation,
+        int requestedCycleTick
+    ) {
+        int initialCycleTick = requestedCycleTick;
         if (animation.settings().playback().mode() == EmoteAnimation.PlaybackMode.ONCE
             || animation.settings().playback().mode() == EmoteAnimation.PlaybackMode.HOLD) {
-            initialTick = Math.clamp(
-                initialTick,
+            initialCycleTick = Math.clamp(
+                initialCycleTick,
                 0,
                 Math.max(0, animation.clip().durationTicks() - 1)
             );
         }
-        return playback.prepareStartAtCyclePhase(target, initialTick);
+        return playback.prepareStartAtCyclePhase(target, initialCycleTick);
+    }
+
+    public record StartResult(int instanceCount, int displayEntityCount) {
     }
 
     private static final class Session {
         private final List<StressTestInstance> instances;
         private final int requestedInstances;
         private final int peakDisplayEntities;
-        private final int durationTicks;
+        private final int durationServerTicks;
         private final Consumer<PlaybackStressTestReport> completion;
         private final StressTestTiming timing;
         private final int startedServerTick;
-        private final long baselineTickNanos;
+        private final long baselineAverageServerTickNanos;
 
         private int lastSampledServerTick = Integer.MIN_VALUE;
         private int activeDisplayEntities;
-        private int completedTicks;
+        private int completedServerTicks;
         private int failedInstances;
         private int serverTickSamples;
         private long serverTickNanos;
@@ -413,21 +443,21 @@ public final class PlaybackStressTest {
             List<StressTestInstance> instances,
             int requestedInstances,
             int peakDisplayEntities,
-            int durationTicks,
+            int durationServerTicks,
             Consumer<PlaybackStressTestReport> completion,
             StressTestTiming timing,
             int startedServerTick,
-            long baselineTickNanos
+            long baselineAverageServerTickNanos
         ) {
             this.instances = instances;
             this.requestedInstances = requestedInstances;
             this.peakDisplayEntities = peakDisplayEntities;
-            this.durationTicks = durationTicks;
+            this.durationServerTicks = durationServerTicks;
             this.completion = completion;
             this.activeDisplayEntities = peakDisplayEntities;
             this.timing = timing;
             this.startedServerTick = startedServerTick;
-            this.baselineTickNanos = baselineTickNanos;
+            this.baselineAverageServerTickNanos = baselineAverageServerTickNanos;
         }
 
         private void closeInstance(StressTestInstance instance) {
@@ -445,27 +475,27 @@ public final class PlaybackStressTest {
             this.workerProcessingNanos = workerNanos;
         }
 
-        private void recordCompletedServerTick(long stressTickNanos) {
+        private void recordCompletedServerTick(long endTickDurationNanos) {
             int completedServerTick = EmoteMod.SERVER.getTickCount();
             if (completedServerTick < this.startedServerTick || completedServerTick == this.lastSampledServerTick) {
                 return;
             }
 
             long[] tickTimesNanos = EmoteMod.SERVER.getTickTimesNanos();
-            long elapsedNanos = tickTimesNanos[Math.floorMod(completedServerTick, tickTimesNanos.length)] + stressTickNanos;
+            long serverTickDurationNanos = tickTimesNanos[Math.floorMod(completedServerTick, tickTimesNanos.length)] + endTickDurationNanos;
             this.lastSampledServerTick = completedServerTick;
-            if (elapsedNanos <= 0L) {
+            if (serverTickDurationNanos <= 0L) {
                 return;
             }
             this.serverTickSamples++;
-            this.serverTickNanos += elapsedNanos;
-            this.maximumServerTickNanos = Math.max(this.maximumServerTickNanos, elapsedNanos);
-            this.serverTickNanosSamples.add(elapsedNanos);
+            this.serverTickNanos += serverTickDurationNanos;
+            this.maximumServerTickNanos = Math.max(this.maximumServerTickNanos, serverTickDurationNanos);
+            this.serverTickNanosSamples.add(serverTickDurationNanos);
         }
 
-        private PlaybackStressTestReport createReport(long[] durations) {
+        private PlaybackStressTestReport createReport(long[] phaseDurationsNanos) {
             if (this.timing.nanos(MAIN) > this.mainProcessingNanos || this.timing.nanos(WORKER) > this.workerProcessingNanos) recordProcessing();
-            double baselineMspt = nanosToMillis(this.baselineTickNanos);
+            double baselineMspt = nanosToMillis(this.baselineAverageServerTickNanos);
             double averageMspt = this.serverTickSamples == 0
                 ? baselineMspt
                 : nanosToMillis(this.serverTickNanos) / this.serverTickSamples;
@@ -486,15 +516,15 @@ public final class PlaybackStressTest {
                 this.instances.size(),
                 this.peakDisplayEntities,
                 this.failedInstances,
-                this.completedTicks,
-                Arrays.stream(durations).sum() / 1_000_000_000.0D,
-                nanosToMillis(durations[SETUP.ordinal()]),
-                nanosToMillis(durations[CLEANUP.ordinal()]),
+                this.completedServerTicks,
+                Arrays.stream(phaseDurationsNanos).sum() / 1_000_000_000.0D,
+                nanosToMillis(phaseDurationsNanos[SETUP.ordinal()]),
+                nanosToMillis(phaseDurationsNanos[CLEANUP.ordinal()]),
                 baselineMspt,
                 averageMspt,
                 percentile95Mspt,
                 maximumMspt,
-                durations[EMOTE.ordinal()] / 1_000_000_000.0D,
+                phaseDurationsNanos[EMOTE.ordinal()] / 1_000_000_000.0D,
                 averageMainProcessingMillis,
                 nanosToMillis(this.maximumMainProcessingNanos),
                 averageWorkerProcessingMillis,
@@ -513,26 +543,29 @@ public final class PlaybackStressTest {
             return sorted.get(percentileIndex);
         }
 
-        private static double nanosToMillis(long nanos) {
-            return nanos / 1_000_000.0D;
+        private static double nanosToMillis(long durationNanos) {
+            return durationNanos / 1_000_000.0D;
         }
     }
 
     private static final class StressTestInstance {
-        private final PreparedAnimation emote;
+        private final PreparedAnimation animation;
         private final PlaybackScene scene;
 
         private EmotePlayback playback;
-        private final int initialTick;
+        private final int initialCycleTick;
         private EmotePlayback.@Nullable Frame frame;
         private @Nullable RuntimeException frameError;
-        private boolean active = true, added, restart, frameApplied;
+        private boolean active = true;
+        private boolean sceneAdded;
+        private boolean restart;
+        private boolean frameApplied;
 
-        private StressTestInstance(PreparedAnimation emote, PlaybackScene scene, EmotePlayback playback, int initialTick) {
-            this.emote = emote;
+        private StressTestInstance(PreparedAnimation animation, PlaybackScene scene, EmotePlayback playback, int initialCycleTick) {
+            this.animation = animation;
             this.scene = scene;
             this.playback = playback;
-            this.initialTick = initialTick;
+            this.initialCycleTick = initialCycleTick;
         }
 
         private void close() {

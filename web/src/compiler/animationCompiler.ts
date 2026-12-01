@@ -8,12 +8,17 @@ import type { AnimationJson } from "../format/animation";
 import { EMOTE_SCHEMA_VERSION } from "../format/emote";
 import { removeRedundantKeyframes, removeTinyStaticNodes } from "./animationOptimization";
 
-export function compileAnimation(document: ConversionDocument, entry: ConversionAnimation, standalone?: boolean): { animation: AnimationJson; generatedResourceReferences: ReadonlySet<string> } {
+// Compile a copy so output-only fitting and pruning leave the editable document unchanged.
+export function compileAnimation(
+  document: ConversionDocument, entry: ConversionAnimation, standalone?: boolean,
+): { animation: AnimationJson; generatedResourceReferences: ReadonlySet<string> } {
   const nodeIds = new Set(entry.nodeIds);
   for (const track of entry.clip.tracks) nodeIds.add(track.target.node);
-  for (const phase of Object.values(entry.clip.events ?? {})) for (const event of phase ?? []) {
-    if (event.source.type === "node") nodeIds.add(event.source.node);
-    if (event.origin.type === "node") nodeIds.add(event.origin.node);
+  for (const events of Object.values(entry.clip.events ?? {})) {
+    for (const event of events ?? []) {
+      if (event.source.type === "node") nodeIds.add(event.source.node);
+      if (event.origin.type === "node") nodeIds.add(event.origin.node);
+    }
   }
   for (const id of nodeIds) {
     const node = document.nodes[id];
@@ -21,7 +26,8 @@ export function compileAnimation(document: ConversionDocument, entry: Conversion
   }
   const ir: AnimationIR = structuredClone({
     id: entry.id, metadata: entry.metadata, settings: entry.settings, callbacks: entry.callbacks, skin: entry.skin,
-    nodes: Object.fromEntries([...nodeIds].map((id) => [id, document.nodes[id]])), animation: entry.clip,
+    nodes: Object.fromEntries([...nodeIds].map((id) => [id, document.nodes[id]])),
+    animation: entry.clip,
     resources: entry.resources, source: entry.source, target_minecraft_version: document.targetMinecraftVersion,
   });
   if (standalone !== undefined) ir.settings = { ...ir.settings, standalone };
@@ -45,8 +51,12 @@ export function compileAnimation(document: ConversionDocument, entry: Conversion
     for (const track of ir.animation.tracks) {
       if (track.target.node === candidate.nodeId && track.target.attachment === candidate.attachmentId) track.target.node = childId;
     }
-    for (const events of Object.values(ir.animation.events ?? {})) for (const event of events ?? []) {
-      if (event.source.type === "node" && event.source.node === candidate.nodeId && event.source.attachment === candidate.attachmentId) event.source.node = childId;
+    for (const events of Object.values(ir.animation.events ?? {})) {
+      for (const event of events ?? []) {
+        if (event.source.type === "node" && event.source.node === candidate.nodeId && event.source.attachment === candidate.attachmentId) {
+          event.source.node = childId;
+        }
+      }
     }
   }
   const profile = minecraftVersionProfile(document.targetMinecraftVersion);
@@ -58,19 +68,23 @@ export function compileAnimation(document: ConversionDocument, entry: Conversion
       return value;
     }
   }
-  for (const node of Object.values(ir.nodes)) for (const attachment of Object.values(node.attachments ?? {})) {
-    if (attachment.type === "player_skin") {
-      delete attachment.entity_snbt;
-      continue;
-    }
-    if (attachment.type === "block_display" && typeof attachment.block_state_snbt === "string" && attachment.block_state_snbt.trim()) {
-      try {
-        if (!parseSnbtCompound(attachment.block_state_snbt).some((field) => field.name === profile.blockState.idKey)) attachment.block_state_snbt = writeBlockState(readBlockState(attachment.block_state_snbt), profile);
-      } catch {
-        // Leave unparseable input for the mod loader.
+  for (const node of Object.values(ir.nodes)) {
+    for (const attachment of Object.values(node.attachments ?? {})) {
+      if (attachment.type === "player_skin") {
+        delete attachment.entity_snbt;
+        continue;
       }
+      if (attachment.type === "block_display" && typeof attachment.block_state_snbt === "string" && attachment.block_state_snbt.trim()) {
+        try {
+          if (!parseSnbtCompound(attachment.block_state_snbt).some((field) => field.name === profile.blockState.idKey)) {
+            attachment.block_state_snbt = writeBlockState(readBlockState(attachment.block_state_snbt), profile);
+          }
+        } catch {
+          // Leave unparseable input for the mod loader.
+        }
+      }
+      if (attachment.entity_snbt) attachment.entity_snbt = formatDisplaySnbt(attachment.entity_snbt);
     }
-    if (attachment.entity_snbt) attachment.entity_snbt = formatDisplaySnbt(attachment.entity_snbt);
   }
   for (const track of ir.animation.tracks) {
     if (track.channel !== "nbt" || track.driver.type !== "state") continue;

@@ -40,41 +40,8 @@ public final class PlaybackEngine implements ConfigListener {
     private Lifecycle stateListener = Lifecycle.NONE;
     private boolean stopping;
 
-    public interface Lifecycle {
-        Lifecycle NONE = new Lifecycle() {};
-        default void onRegistered(PlaybackSession session) {}
-        default void onStarted(PlaybackSession session) {}
-        default @Nullable PlaybackStopReason beforeTick(PlaybackSession session) { return null; }
-        default @Nullable RootTransform resolveActorPlacement(PlaybackSession session) { return null; }
-        default float rotationDeadzone(PlaybackSession session) { return session.playback().rotationDeadzone(); }
-        default void onFrameApplied(PlaybackSession session) {}
-        default void onClosing(PlaybackSession session) {}
-        default void onStopped(PlaybackSession session, PlaybackStopReason reason) {}
-    }
-
-    public record Request(ServerLevel level, RootTransform root, PreparedEmote emote,
-                          Map<String, Entity> actors, MolangQuerySource queries, @Nullable CommandSourceStack commandSource,
-                          @Nullable Map<String, Map<PlayerSkinRegion, String>> skin, Lifecycle lifecycle,
-                          PlaybackPlacement.Mode placementMode, boolean markerPlayback) {
-        public Request {
-            Objects.requireNonNull(level, "level");
-            Objects.requireNonNull(root, "root");
-            Objects.requireNonNull(emote, "emote");
-            actors = Map.copyOf(actors);
-            Objects.requireNonNull(queries, "queries");
-            Objects.requireNonNull(lifecycle, "lifecycle");
-            Objects.requireNonNull(placementMode, "placementMode");
-        }
-    }
-
-    public sealed interface StartResult {
-        record Success(PlaybackSession session) implements StartResult {}
-        record Failure(FailureReason reason, String message) implements StartResult {}
-    }
-
-    public enum FailureReason { DISPLAY_LIMIT, START_REJECTED }
-
     public CallbackRegistry callbackRegistry() { return this.callbackRegistry; }
+
     public void startWorker(MinecraftServer server) {
         VirtualDisplaySender.INSTANCE.start(server);
         this.stopping = false;
@@ -85,8 +52,11 @@ public final class PlaybackEngine implements ConfigListener {
     public void stopWorker() {
         this.stopping = true;
         try {
-            try { awaitFrames(); }
-            catch (RuntimeException exception) { EmoteMod.LOGGER.warn("Failed to finish emote frames during shutdown", exception); }
+            try {
+                awaitFrames();
+            } catch (RuntimeException exception) {
+                EmoteMod.LOGGER.warn("Failed to finish emote frames during shutdown", exception);
+            }
             for (PlaybackSession session : this.framePlaybacks) session.discardFrame();
             this.framePlaybacks = List.of();
             this.stressTest.stop();
@@ -100,7 +70,9 @@ public final class PlaybackEngine implements ConfigListener {
     }
 
     public void setStateListener(Lifecycle listener) { this.stateListener = Objects.requireNonNull(listener, "listener"); }
-    @Override public void onConfigReload(Config config) {
+
+    @Override
+    public void onConfigReload(Config config) {
         this.maxActiveDisplayEntities = config.maxActiveDisplayEntities();
         this.countMarkerDisplays = config.countMarkerDisplays();
     }
@@ -124,7 +96,9 @@ public final class PlaybackEngine implements ConfigListener {
             EmotePlayback playback = new EmotePlayback(emote, request.queries());
             List<CallbackRegistry.Binding> bindings = this.callbackRegistry.resolve(emote.callbacks());
             Map<PreparedAnimation, List<CallbackRegistry.Binding>> animationBindings = new HashMap<>();
-            for (PreparedAnimation animation : playback.selectedAnimations()) animationBindings.put(animation, this.callbackRegistry.resolve(animation.callbacks()));
+            for (PreparedAnimation animation : playback.selectedAnimations()) {
+                animationBindings.put(animation, this.callbackRegistry.resolve(animation.callbacks()));
+            }
             scene = PlaybackScene.create(request.level(), request.root(), emote, this.displays);
             playback.bindEvents(new EventCommandExecutor(request.level(), request.commandSource(), scene));
             if (request.skin() != null) scene.setSkins(request.skin());
@@ -155,8 +129,10 @@ public final class PlaybackEngine implements ConfigListener {
     public @Nullable PlaybackSession findSession(UUID sessionId) {
         return this.activePlaybacks.get(sessionId);
     }
+
     public boolean contains(PlaybackSession session) { return findSession(session.sessionId()) == session; }
 
+    // START_SERVER_TICK prepares playback inputs on the server thread; pose calculation runs on the playback worker.
     public void beginTick() {
         if (this.frameTask != null || !this.framePlaybacks.isEmpty()) throw new IllegalStateException("Previous emote tick has not finished");
         List<PlaybackSession> frames = new ArrayList<>();
@@ -190,9 +166,14 @@ public final class PlaybackEngine implements ConfigListener {
         boolean interrupted = Thread.interrupted();
         try {
             while (true) {
-                try { task.get(); break; }
-                catch (InterruptedException exception) { interrupted = true; }
-                catch (ExecutionException exception) { throw new IllegalStateException("Emote worker task failed", exception.getCause()); }
+                try {
+                    task.get();
+                    break;
+                } catch (InterruptedException exception) {
+                    interrupted = true;
+                } catch (ExecutionException exception) {
+                    throw new IllegalStateException("Emote worker task failed", exception.getCause());
+                }
             }
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
@@ -200,10 +181,12 @@ public final class PlaybackEngine implements ConfigListener {
         if (interrupted) throw new IllegalStateException("Interrupted while waiting for the emote worker");
     }
 
+    // END_SERVER_TICK waits for calculation, applies the frames, then dispatches their events.
     public void tick() {
         long endTickStartedNanos = System.nanoTime();
-        try { awaitFrames(); }
-        catch (RuntimeException exception) {
+        try {
+            awaitFrames();
+        } catch (RuntimeException exception) {
             for (PlaybackSession session : this.framePlaybacks) session.failFrame(exception);
             this.stressTest.failFrames(exception);
         }
@@ -250,6 +233,7 @@ public final class PlaybackEngine implements ConfigListener {
         this.stressTest.stop();
         for (PlaybackSession session : List.copyOf(this.activePlaybacks.values())) stop(session, reason);
     }
+
     public void stopById(String id) { stopById(id, PlaybackStopReason.EMOTE_REMOVED); }
     public void stopById(String id, PlaybackStopReason reason) {
         this.stressTest.stopById(id);
@@ -257,6 +241,7 @@ public final class PlaybackEngine implements ConfigListener {
             if (session.emoteId().equals(id)) stop(session, reason);
         }
     }
+
     public int countedDisplayEntityCount() {
         int nonMarkerDisplays = this.activeDisplayEntities - this.activeMarkerDisplays;
         return this.stressTest.displayEntityCount() + nonMarkerDisplays + countedDisplays(this.activeMarkerDisplays, true);
@@ -268,4 +253,38 @@ public final class PlaybackEngine implements ConfigListener {
 
     public int activeSessionCount() { return this.activePlaybacks.size(); }
     public PlaybackStressTest stressTest() { return this.stressTest; }
+
+    public interface Lifecycle {
+        Lifecycle NONE = new Lifecycle() {};
+        default void onRegistered(PlaybackSession session) {}
+        default void onStarted(PlaybackSession session) {}
+        default @Nullable PlaybackStopReason beforeTick(PlaybackSession session) { return null; }
+        default @Nullable RootTransform resolveActorPlacement(PlaybackSession session) { return null; }
+        default float rotationDeadzone(PlaybackSession session) { return session.playback().rotationDeadzone(); }
+        default void onFrameApplied(PlaybackSession session) {}
+        default void onClosing(PlaybackSession session) {}
+        default void onStopped(PlaybackSession session, PlaybackStopReason reason) {}
+    }
+
+    public record Request(ServerLevel level, RootTransform root, PreparedEmote emote,
+                          Map<String, Entity> actors, MolangQuerySource queries, @Nullable CommandSourceStack commandSource,
+                          @Nullable Map<String, Map<PlayerSkinRegion, String>> skin, Lifecycle lifecycle,
+                          PlaybackPlacement.Mode placementMode, boolean markerPlayback) {
+        public Request {
+            Objects.requireNonNull(level, "level");
+            Objects.requireNonNull(root, "root");
+            Objects.requireNonNull(emote, "emote");
+            actors = Map.copyOf(actors);
+            Objects.requireNonNull(queries, "queries");
+            Objects.requireNonNull(lifecycle, "lifecycle");
+            Objects.requireNonNull(placementMode, "placementMode");
+        }
+    }
+
+    public sealed interface StartResult {
+        record Success(PlaybackSession session) implements StartResult {}
+        record Failure(FailureReason reason, String message) implements StartResult {}
+    }
+
+    public enum FailureReason { DISPLAY_LIMIT, START_REJECTED }
 }

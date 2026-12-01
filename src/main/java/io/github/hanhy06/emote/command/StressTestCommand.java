@@ -36,6 +36,7 @@ final class StressTestCommand {
     private static final DynamicCommandExceptionType INVALID_LOAD = new DynamicCommandExceptionType(value -> Component.literal(
         "Invalid stress-test load '" + value + "'. Use a positive number followed by i or d."
     ));
+
     private final EmoteCatalog emoteCatalog;
     private final PlaybackEngine playbackEngine;
     private final PlayerSkinManager playerSkinManager;
@@ -152,14 +153,6 @@ final class StressTestCommand {
         return new StressLoad(amount, unit);
     }
 
-    enum LoadUnit {
-        INSTANCES,
-        DISPLAYS
-    }
-
-    record StressLoad(int amount, LoadUnit unit) {
-    }
-
     private int stopStressTest(CommandSourceStack source) {
         PlaybackStressTestReport report = this.playbackEngine.stressTest().stop();
         if (report == null) {
@@ -236,6 +229,14 @@ final class StressTestCommand {
     ) {
         return Component.literal(prefix + label + ": ").withStyle(labelColor)
             .append(Component.literal(String.format(Locale.ROOT, "%.2f ms", value)).withStyle(ChatFormatting.WHITE));
+    }
+
+    enum LoadUnit {
+        INSTANCES,
+        DISPLAYS
+    }
+
+    record StressLoad(int amount, LoadUnit unit) {
     }
 
 }

@@ -5,6 +5,7 @@ import io.github.hanhy06.emote.command.AccountCommand;
 import io.github.hanhy06.emote.command.AdminCommand;
 import io.github.hanhy06.emote.command.EmoteMenu;
 import io.github.hanhy06.emote.command.UserCommand;
+import io.github.hanhy06.emote.compat.GeyserCompat;
 import io.github.hanhy06.emote.config.ConfigManager;
 import io.github.hanhy06.emote.content.EmoteCatalog;
 import io.github.hanhy06.emote.content.PreparedAnimation;
@@ -37,6 +38,8 @@ import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.stream.Collectors;
+
 public class EmoteMod implements ModInitializer {
     public static final String MOD_ID = "emote";
     // Entities with this tag are excluded from world saves.
@@ -61,8 +64,13 @@ public class EmoteMod implements ModInitializer {
         PlayerSkinManager skins = new PlayerSkinManager(
             new SkinBakeCoordinator(accounts, skinBaker, minecraftSkins, skinCache, accountQueue, mineSkin)
         );
-        catalog.addListener(_ -> skins.setEmotes(catalog.animations(), catalog.fileEmotes().stream()
-            .filter(PreparedAnimation.class::isInstance).map(PreparedEmote::sourcePath).collect(java.util.stream.Collectors.toUnmodifiableSet())));
+        catalog.addListener(_ -> skins.setEmotes(
+            catalog.animations(),
+            catalog.fileEmotes().stream()
+                .filter(PreparedAnimation.class::isInstance)
+                .map(PreparedEmote::sourcePath)
+                .collect(Collectors.toUnmodifiableSet())
+        ));
 
         PlaybackEngine engine = new PlaybackEngine();
         PlayerPlaybackManager playback = new PlayerPlaybackManager(engine, skins);
@@ -71,21 +79,16 @@ public class EmoteMod implements ModInitializer {
         PlaybackCooldownService cooldowns = new PlaybackCooldownService();
         ApiEventDispatcher apiEvents = new ApiEventDispatcher();
         EmotePlayService play = new EmotePlayService(catalog, cooldowns, playback, apiEvents);
+        GeyserCompat geyser = new GeyserCompat(configManager, play);
+        GeyserCompat.INSTANCE = geyser;
+        playback.addStateListener(geyser);
         EmoteQueryService queries = new EmoteQueryService(catalog, play);
         PlaybackStateSyncService playbackStateSync = new PlaybackStateSyncService();
         WheelSyncService wheelSync = new WheelSyncService(queries);
         playback.addStateListener(cooldowns);
         playback.addStateListener(playbackStateSync);
 
-        EmoteApiImpl api = new EmoteApiImpl(
-            catalog,
-            play,
-            playback,
-            engine,
-            skins,
-            apiEvents,
-            wheelSync::syncAll
-        );
+        EmoteApiImpl api = new EmoteApiImpl(catalog, play, playback, engine, skins, apiEvents, wheelSync::syncAll);
         engine.setStateListener(apiEvents);
         ExampleCallbacks.registerAll(api);
 
@@ -95,14 +98,7 @@ public class EmoteMod implements ModInitializer {
         configManager.addListener(skins);
         configManager.addListener(engine);
         ResourcePackService resources = new ResourcePackService(configManager);
-        ReloadService reload = new ReloadService(
-            configManager,
-            catalog,
-            new EmoteDirectoryLoader(),
-            engine,
-            wheelSync,
-            resources
-        );
+        ReloadService reload = new ReloadService(configManager, catalog, new EmoteDirectoryLoader(), engine, wheelSync, resources);
 
         UserCommand userCommand = new UserCommand(playback, new EmoteMenu(configManager, catalog, queries, playback), queries, play);
         AdminCommand adminCommand = new AdminCommand(catalog, playback, engine, reload, configManager, skins);
@@ -124,6 +120,7 @@ public class EmoteMod implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(WheelSyncPayload.TYPE, WheelSyncPayload.STREAM_CODEC);
         ServerLifecycleEvents.SERVER_STARTED.register(_ -> accounts.initialize());
         lifecycle.register();
+        geyser.register();
         ServerLifecycleEvents.SERVER_STOPPING.register(_ -> accounts.close());
     }
 

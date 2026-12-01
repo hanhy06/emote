@@ -5,6 +5,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Objects;
 
+/** A synchronous player play request; cancel it during {@link EmotePlayListener#onStarting(EmotePlayEvent)}. */
 public final class EmotePlayEvent {
     private final ServerPlayer player;
     private final EmoteInfo emote;
@@ -30,6 +31,7 @@ public final class EmotePlayEvent {
         return this.source;
     }
 
+    /** Rejects the request with the supplied message; repeated calls replace that message. */
     public void cancel(Component message) {
         this.cancellationMessage = Objects.requireNonNull(message, "message");
     }
@@ -38,6 +40,7 @@ public final class EmotePlayEvent {
         return this.cancellationMessage != null;
     }
 
+    /** @throws IllegalStateException if the request has not been cancelled */
     public Component cancellationMessage() {
         if (this.cancellationMessage == null) {
             throw new IllegalStateException("The play event is not cancelled.");

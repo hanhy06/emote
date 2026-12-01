@@ -50,7 +50,7 @@ public final class VirtualDisplayTracker {
             for (AttachmentInstance attachment : scene.displayAttachments()) {
                 Display entity = attachment.entity();
                 Set<ServerGamePacketListenerImpl> viewers = entity.isRemoved() ? Set.of() : viewersByPosition.computeIfAbsent(
-                    entity.position(), ignored -> viewersAt(scene.level(), entity));
+                    entity.position(), ignored -> viewersAt(scene, entity));
                 DisplayUpdate update = capture(scene.level(), attachment, viewers);
                 if (update != null) updates.add(update);
             }
@@ -101,13 +101,15 @@ public final class VirtualDisplayTracker {
         }
     }
 
-    private static Set<ServerGamePacketListenerImpl> viewersAt(ServerLevel level, Display display) {
+    private static Set<ServerGamePacketListenerImpl> viewersAt(PlaybackScene scene, Display display) {
+        ServerLevel level = scene.level();
         var chunk = display.chunkPosition();
         var chunkMap = level.getChunkSource().chunkMap;
         int trackingRange = level.getServer().getScaledTrackingDistance(display.getType().clientTrackingRange() * 16);
         int serverViewDistance = level.getServer().getPlayerList().getViewDistance();
         Set<ServerGamePacketListenerImpl> viewers = new LinkedHashSet<>();
         for (ServerPlayer player : level.players()) {
+            if (!scene.isVisibleTo(player)) continue;
             int range = Math.min(trackingRange, Math.clamp(player.requestedViewDistance(), 2, serverViewDistance) * 16);
             double dx = player.getX() - display.getX();
             double dz = player.getZ() - display.getZ();
@@ -119,6 +121,11 @@ public final class VirtualDisplayTracker {
         return viewers;
     }
 
+    private static void enqueue(Map<ServerGamePacketListenerImpl, List<DisplayPacket>> outbound,
+                                ServerGamePacketListenerImpl viewer, DisplayPacket packet) {
+        outbound.computeIfAbsent(viewer, ignored -> new ArrayList<>()).add(packet);
+    }
+
     record Position(Vec3 value, float yaw, float pitch, float headYaw, boolean onGround) {
         static Position capture(Display display) {
             return new Position(display.position(), display.getYRot(), display.getXRot(), display.getYHeadRot(), display.onGround());
@@ -127,11 +134,6 @@ public final class VirtualDisplayTracker {
         ClientboundEntityPositionSyncPacket packet(int id) {
             return new ClientboundEntityPositionSyncPacket(id, PositionPath.of(this.value), this.yaw, this.pitch, this.headYaw, this.onGround);
         }
-    }
-
-    private static void enqueue(Map<ServerGamePacketListenerImpl, List<DisplayPacket>> outbound,
-                                ServerGamePacketListenerImpl viewer, DisplayPacket packet) {
-        outbound.computeIfAbsent(viewer, ignored -> new ArrayList<>()).add(packet);
     }
 
     private record DisplayUpdate(int id, UUID uuid, EntityType<?> type, Position position, Vec3 velocity,

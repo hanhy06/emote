@@ -83,41 +83,68 @@ function createBdAnimationIR(animation: BdDatapackSource["animations"][number], 
       ] : [{ id: "matrix", op: "matrix", value: display.defaultMatrix }],
     };
 
-    if (sourceTransforms.length && !initial) tracks.push({ target: { node: id, operation: "matrix" }, channel: "value", driver: {
-      type: "curve", before: "base", keys: sourceTransforms.map((frame) => ({ time: `${frame.tick}t`, value: frame.matrix })),
-      segments: sourceTransforms.slice(1).map(() => ({ interpolation: "step" })),
-    } });
+    if (sourceTransforms.length && !initial) {
+      tracks.push({
+        target: { node: id, operation: "matrix" }, channel: "value",
+        driver: {
+          type: "curve", before: "base", keys: sourceTransforms.map((frame) => ({ time: `${frame.tick}t`, value: frame.matrix })),
+          segments: sourceTransforms.slice(1).map(() => ({ interpolation: "step" })),
+        },
+      });
+    }
     if (initial) {
-      const frames: { time: number; pre: DisplayTransformation; post: DisplayTransformation; interpolation: "linear" | "step" }[] = [{ time: 0, pre: initial, post: initial, interpolation: "step" }];
-      const put = (time: number, pre: DisplayTransformation, post: DisplayTransformation, interpolation: "linear" | "step") => {
-        if (time > animation.durationTicks / 20) return;
-        const previous = frames.at(-1)!;
-        if (previous.time === time) { previous.post = post; previous.interpolation = interpolation; }
-        else frames.push({ time, pre, post, interpolation });
+      // Keep interpolation boundaries before emitting separate position, rotation, and scale curves.
+      const transformKeys: { timeSeconds: number; pre: DisplayTransformation; post: DisplayTransformation; interpolation: "linear" | "step" }[] = [
+        { timeSeconds: 0, pre: initial, post: initial, interpolation: "step" },
+      ];
+      const putFrame = (timeSeconds: number, pre: DisplayTransformation, post: DisplayTransformation, interpolation: "linear" | "step") => {
+        if (timeSeconds > animation.durationTicks / 20) return;
+        const previous = transformKeys.at(-1)!;
+        if (previous.timeSeconds === timeSeconds) {
+          previous.post = post;
+          previous.interpolation = interpolation;
+        } else transformKeys.push({ timeSeconds, pre, post, interpolation });
       };
-      let state = { from: initial, to: initial, start: (display.interpolationDelayTicks ?? 0) / 20, duration: (display.interpolationDurationTicks ?? 0) / 20 };
-      const at = (time: number) => state.duration === 0 ? state.to : interpolateDisplayTransformation(state.from, state.to, (time - state.start) / state.duration);
+      let interpolationState = {
+        from: initial, to: initial,
+        startSeconds: (display.interpolationDelayTicks ?? 0) / 20,
+        durationSeconds: (display.interpolationDurationTicks ?? 0) / 20,
+      };
+      const sampleTransformation = (timeSeconds: number) => interpolationState.durationSeconds === 0 ? interpolationState.to
+        : interpolateDisplayTransformation(interpolationState.from, interpolationState.to,
+          (timeSeconds - interpolationState.startSeconds) / interpolationState.durationSeconds);
       for (const frame of sourceTransforms) {
-        const time = frame.tick / 20;
-        const current = at(time);
-        const end = state.start + state.duration;
-        if (state.start > frames.at(-1)!.time && state.start < time) put(state.start, state.from, state.from, "linear");
-        if (state.duration > 0 && end > frames.at(-1)!.time && end < time) put(end, state.to, state.to, "step");
+        const animationTimeSeconds = frame.tick / 20;
+        const current = sampleTransformation(animationTimeSeconds);
+        const interpolationEndSeconds = interpolationState.startSeconds + interpolationState.durationSeconds;
+        if (interpolationState.startSeconds > transformKeys.at(-1)!.timeSeconds && interpolationState.startSeconds < animationTimeSeconds) {
+          putFrame(interpolationState.startSeconds, interpolationState.from, interpolationState.from, "linear");
+        }
+        if (interpolationState.durationSeconds > 0 && interpolationEndSeconds > transformKeys.at(-1)!.timeSeconds && interpolationEndSeconds < animationTimeSeconds) {
+          putFrame(interpolationEndSeconds, interpolationState.to, interpolationState.to, "step");
+        }
         const target = decomposeDisplayMatrix(frame.matrix);
-        const duration = frame.interpolation.type === "step" ? 0 : frame.interpolation.durationTicks / 20;
-        const start = frame.startInterpolation === undefined ? state.start : time + frame.startInterpolation / 20;
-        state = { from: current, to: target, start, duration };
-        put(time, current, at(time), duration > 0 && time >= start && time < start + duration ? "linear" : "step");
+        const durationSeconds = frame.interpolation.type === "step" ? 0 : frame.interpolation.durationTicks / 20;
+        const startSeconds = frame.interpolationDelayTicks === undefined ? interpolationState.startSeconds : animationTimeSeconds + frame.interpolationDelayTicks / 20;
+        interpolationState = { from: current, to: target, startSeconds, durationSeconds };
+        putFrame(animationTimeSeconds, current, sampleTransformation(animationTimeSeconds),
+          durationSeconds > 0 && animationTimeSeconds >= startSeconds && animationTimeSeconds < startSeconds + durationSeconds ? "linear" : "step");
       }
-      const end = state.start + state.duration;
-      if (state.start > frames.at(-1)!.time) put(state.start, state.from, state.from, "linear");
-      if (state.duration > 0 && end > frames.at(-1)!.time) put(end, state.to, state.to, "step");
-      const limit = animation.durationTicks / 20;
-      if (frames.at(-1)!.time < limit) put(limit, at(limit), at(limit), "step");
+      const interpolationEndSeconds = interpolationState.startSeconds + interpolationState.durationSeconds;
+      if (interpolationState.startSeconds > transformKeys.at(-1)!.timeSeconds) {
+        putFrame(interpolationState.startSeconds, interpolationState.from, interpolationState.from, "linear");
+      }
+      if (interpolationState.durationSeconds > 0 && interpolationEndSeconds > transformKeys.at(-1)!.timeSeconds) {
+        putFrame(interpolationEndSeconds, interpolationState.to, interpolationState.to, "step");
+      }
+      const animationDurationSeconds = animation.durationTicks / 20;
+      if (transformKeys.at(-1)!.timeSeconds < animationDurationSeconds) {
+        putFrame(animationDurationSeconds, sampleTransformation(animationDurationSeconds), sampleTransformation(animationDurationSeconds), "step");
+      }
       for (const channel of ["position", "left_rotation", "scale", "right_rotation"] as const) {
         const driver: CurveIR = { type: "curve", before: "base",
-          keys: frames.map((frame) => ({ time: sourceSecondsTime(frame.time), pre: frame.pre[channel], post: frame.post[channel] })),
-          segments: frames.slice(0, -1).map((frame) => ({ interpolation: frame.interpolation === "step" ? "step" : channel.endsWith("rotation") ? "slerp" : "linear" })),
+          keys: transformKeys.map((frame) => ({ time: sourceSecondsTime(frame.timeSeconds), pre: frame.pre[channel], post: frame.post[channel] })),
+          segments: transformKeys.slice(0, -1).map((frame) => ({ interpolation: frame.interpolation === "step" ? "step" : channel.endsWith("rotation") ? "slerp" : "linear" })),
         };
         tracks.push({ target: { node: id, operation: channel }, channel: "value", driver });
       }
@@ -130,7 +157,10 @@ function createBdAnimationIR(animation: BdDatapackSource["animations"][number], 
       const initialFrame = { tick: 0, value: initialNbt };
       if (frames[0].tick === 0) frames[0] = initialFrame;
       else frames.unshift(initialFrame);
-      tracks.push({ target: { node: id, attachment: "display" }, channel: "nbt", driver: { type: "state", keys: frames.map((frame) => ({ time: `${frame.tick}t`, value: { merge: writeDisplayNbt(frame.value, profile) } })) } });
+      tracks.push({
+        target: { node: id, attachment: "display" }, channel: "nbt",
+        driver: { type: "state", keys: frames.map((frame) => ({ time: `${frame.tick}t`, value: { merge: writeDisplayNbt(frame.value, profile) } })) },
+      });
     }
   }
 

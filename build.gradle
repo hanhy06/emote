@@ -32,6 +32,10 @@ repositories {
         name = "Nucleoid"
         url = "https://maven.nucleoid.xyz/"
     }
+    maven {
+        name = "OpenCollab"
+        url = "https://repo.opencollab.dev/main/"
+    }
 
     // Add repositories to retrieve artifacts from in here.
     // You should only use this when depending on other mods because
@@ -56,6 +60,7 @@ dependencies {
     compileOnly "eu.pb4:polymer-common:${polymer_version}"
     compileOnly "eu.pb4:polymer-resource-pack:${polymer_version}"
     compileOnly "eu.pb4:polymer-autohost:${polymer_version}"
+    compileOnly "org.geysermc.geyser:api:${geyser_version}"
 
     testImplementation platform("org.junit:junit-bom:5.12.2")
     testImplementation "org.junit.jupiter:junit-jupiter"

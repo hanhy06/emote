@@ -14,12 +14,16 @@ public final class SkinOverride {
     public SkinOverride(byte[] texturePng, byte[] maskPng) throws IOException {
         this.texture = PlayerSkinSource.readPng(texturePng);
         BufferedImage maskImage = PlayerSkinSource.readPng(maskPng);
-        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
-            int color = maskImage.getRGB(x, y);
-            if ((color >>> 24) == 0) continue;
-            int rgb = color & 0x00ffffff;
-            if (rgb != 0 && rgb != 0x00ffffff) throw new IOException("override mask must contain only black, white, or transparent pixels");
-            this.mask[y * 64 + x] = rgb == 0x00ffffff;
+        for (int y = 0; y < 64; y++) {
+            for (int x = 0; x < 64; x++) {
+                int color = maskImage.getRGB(x, y);
+                if ((color >>> 24) == 0) continue;
+                int rgb = color & 0x00ffffff;
+                if (rgb != 0 && rgb != 0x00ffffff) {
+                    throw new IOException("override mask must contain only black, white, or transparent pixels");
+                }
+                this.mask[y * 64 + x] = rgb == 0x00ffffff;
+            }
         }
         var digest = Sha256.newDigest();
         digest.update(Sha256.newDigest().digest(texturePng));
@@ -31,13 +35,19 @@ public final class SkinOverride {
 
     public BufferedImage apply(BufferedImage source) {
         BufferedImage image = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
-        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
-            int color = source.getRGB(x, y);
-            if (this.mask[y * 64 + x]) {
-                color = this.texture.getRGB(x, y);
-                if (y < 16 && x < 32 || y >= 16 && y < 32 || y >= 48 && x >= 16 && x < 48) color |= 0xff000000;
+        for (int y = 0; y < 64; y++) {
+            for (int x = 0; x < 64; x++) {
+                int color = source.getRGB(x, y);
+                if (this.mask[y * 64 + x]) {
+                    color = this.texture.getRGB(x, y);
+                    if ((y < 16 && x < 32)
+                        || (y >= 16 && y < 32)
+                        || (y >= 48 && x >= 16 && x < 48)) {
+                        color |= 0xff000000;
+                    }
+                }
+                image.setRGB(x, y, color);
             }
-            image.setRGB(x, y, color);
         }
         return image;
     }

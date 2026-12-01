@@ -70,7 +70,7 @@ public final class MarkerPlaybackManager {
                 entry.settings = settings;
                 entry.catalogRevision = this.catalogRevision;
                 entry.blocked = false;
-                entry.nextAttempt = serverTick;
+                entry.nextAttemptTick = serverTick;
                 entry.needsStart = true;
             }
             if (settings.emoteId().isEmpty()) {
@@ -78,7 +78,7 @@ public final class MarkerPlaybackManager {
                 entry.needsStart = false;
                 continue;
             }
-            if (!entry.blocked && entry.needsStart && serverTick >= entry.nextAttempt) start(entry, serverTick);
+            if (!entry.blocked && entry.needsStart && serverTick >= entry.nextAttemptTick) start(entry, serverTick);
             if (entry.session != null && !entry.needsStart && entry.skinRevision != this.skinRevision) {
                 entry.skinRevision = this.skinRevision;
                 var preparation = this.skins.prepareNamedSkin(entry.settings.skinName(), entry.session.playback().emote());
@@ -100,29 +100,40 @@ public final class MarkerPlaybackManager {
         }
         var preparation = this.skins.prepareNamedSkin(entry.settings.skinName(), emote);
         if (!preparation.ready()) {
-            entry.nextAttempt = serverTick + 20;
+            entry.nextAttemptTick = serverTick + 20;
             return;
         }
         entry.needsStart = false;
         entry.skinRevision = this.skinRevision;
         var lifecycle = new PlaybackEngine.Lifecycle() {
-            @Override public void onRegistered(PlaybackSession session) { entry.session = session; }
-            @Override public @Nullable PlaybackStopReason beforeTick(PlaybackSession session) {
+            @Override
+            public void onRegistered(PlaybackSession session) { entry.session = session; }
+
+            @Override
+            public @Nullable PlaybackStopReason beforeTick(PlaybackSession session) {
                 return entry.marker.isRemoved() || !entry.marker.level().dimension().equals(session.levelKey())
                     ? PlaybackStopReason.ENTITY_UNAVAILABLE : null;
             }
-            @Override public RootTransform resolveActorPlacement(PlaybackSession session) {
+
+            @Override
+            public RootTransform resolveActorPlacement(PlaybackSession session) {
                 return RootTransform.create(entry.marker.position(), entry.marker.getYRot());
             }
-            @Override public float rotationDeadzone(PlaybackSession session) { return 0; }
-            @Override public void onClosing(PlaybackSession session) {
+
+            @Override
+            public float rotationDeadzone(PlaybackSession session) { return 0; }
+
+            @Override
+            public void onClosing(PlaybackSession session) {
                 if (entry.session == session) entry.session = null;
             }
-            @Override public void onStopped(PlaybackSession session, PlaybackStopReason reason) {
+
+            @Override
+            public void onStopped(PlaybackSession session, PlaybackStopReason reason) {
                 if (entry.session != null) return;
                 if (reason == PlaybackStopReason.FINISHED || reason == PlaybackStopReason.RELOAD) {
                     entry.needsStart = true;
-                    entry.nextAttempt = EmoteMod.SERVER.getTickCount() + 1L;
+                    entry.nextAttemptTick = EmoteMod.SERVER.getTickCount() + 1L;
                 } else if (reason != PlaybackStopReason.REPLACED) {
                     entry.blocked = true;
                 }
@@ -130,15 +141,20 @@ public final class MarkerPlaybackManager {
         };
         Marker marker = entry.marker;
         ServerLevel level = (ServerLevel) marker.level();
-        var result = this.engine.start(new PlaybackEngine.Request(level, RootTransform.create(marker.position(), marker.getYRot()),
-            emote, Map.of("actor", marker), MolangQueries.forEntity(marker),
-            EmoteMod.SERVER.createCommandSourceStack().withEntity(marker).withLevel(level)
-                .withPosition(marker.position()).withRotation(marker.getRotationVector()),
-            preparation.textures(), lifecycle, PlaybackPlacement.Mode.ACTOR, true), entry.session);
+        var result = this.engine.start(
+            new PlaybackEngine.Request(
+                level, RootTransform.create(marker.position(), marker.getYRot()), emote,
+                Map.of("actor", marker), MolangQueries.forEntity(marker),
+                EmoteMod.SERVER.createCommandSourceStack().withEntity(marker).withLevel(level)
+                    .withPosition(marker.position()).withRotation(marker.getRotationVector()),
+                preparation.textures(), lifecycle, PlaybackPlacement.Mode.ACTOR, true
+            ),
+            entry.session
+        );
         if (result instanceof PlaybackEngine.StartResult.Failure failure) {
             if (failure.reason() == PlaybackEngine.FailureReason.DISPLAY_LIMIT) {
                 entry.needsStart = true;
-                entry.nextAttempt = serverTick + 20;
+                entry.nextAttemptTick = serverTick + 20;
                 return;
             }
             entry.blocked = true;
@@ -166,10 +182,11 @@ public final class MarkerPlaybackManager {
         private MarkerEmoteSettings settings = MarkerEmoteSettings.EMPTY;
         private @Nullable PlaybackSession session;
         private long catalogRevision = -1;
-        private long nextAttempt;
+        private long skinRevision;
+        private long nextAttemptTick;
         private boolean needsStart;
         private boolean blocked;
-        private long skinRevision;
+
         private Entry(Marker marker) { this.marker = marker; }
     }
 }

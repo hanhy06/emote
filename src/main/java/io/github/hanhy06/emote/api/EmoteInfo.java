@@ -6,6 +6,11 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
+/**
+ * Describes an emote available through the public API.
+ * @param durationTicks null when the duration cannot be determined as a fixed number of ticks
+ * @param cooldownTicks cooldown duration in game ticks
+ */
 public record EmoteInfo(
     Identifier id,
     Kind kind,

@@ -11,8 +11,8 @@ import java.util.Locale;
 import java.util.Objects;
 
 public final class MolangEngine {
-    public static final MolangEngine INSTANCE = new MolangEngine();
     private static final int MAX_SOURCE_LENGTH = 16_384;
+    public static final MolangEngine INSTANCE = new MolangEngine();
 
     private MolangEngine() {
     }

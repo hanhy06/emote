@@ -9,56 +9,59 @@ import java.util.*;
 import java.util.function.Function;
 
 final class DisplayPacketQueue {
-    private final List<QueuedPacket> ordered = new ArrayList<>();
-    private final Map<Long, QueuedPacket> poses = new LinkedHashMap<>();
-    private long poseOrder;
+    private final List<QueuedPacket> orderedPackets = new ArrayList<>();
+    private final Map<Long, QueuedPacket> coalescedPoses = new LinkedHashMap<>();
+    private long nextPoseOrder;
 
     boolean isEmpty() {
-        return this.ordered.isEmpty() && this.poses.isEmpty();
+        return this.orderedPackets.isEmpty() && this.coalescedPoses.isEmpty();
     }
 
     void addAll(List<DisplayPacket> packets) {
         for (DisplayPacket packet : packets) {
-            long key = packet.poseKey();
-            if (key != 0) {
-                QueuedPacket previous = this.poses.remove(key);
-                if (previous == null) previous = new QueuedPacket(packet);
-                else previous.replace(packet);
-                previous.order = this.poseOrder++;
-                this.poses.put(key, previous);
+            long poseKey = packet.poseKey();
+            if (poseKey != 0) {
+                QueuedPacket queuedPose = this.coalescedPoses.remove(poseKey);
+                if (queuedPose == null) {
+                    queuedPose = new QueuedPacket(packet);
+                } else {
+                    queuedPose.replace(packet);
+                }
+                queuedPose.order = this.nextPoseOrder++;
+                this.coalescedPoses.put(poseKey, queuedPose);
             } else {
                 switch (packet.packet()) {
                     case ClientboundRemoveEntitiesPacket removal -> {
                         for (int id : removal.entityIds()) {
-                            this.poses.remove(poseKey(id, false));
-                            this.poses.remove(poseKey(id, true));
+                            this.coalescedPoses.remove(poseKey(id, false));
+                            this.coalescedPoses.remove(poseKey(id, true));
                         }
                     }
                     case ClientboundSetEntityDataPacket metadata -> {
                         // Keep earlier poses on this entity ahead of an ordered content change.
-                        var movement = this.poses.remove(poseKey(metadata.id(), false));
-                        var transform = this.poses.remove(poseKey(metadata.id(), true));
+                        var movement = this.coalescedPoses.remove(poseKey(metadata.id(), false));
+                        var transform = this.coalescedPoses.remove(poseKey(metadata.id(), true));
                         if (transform != null && movement != null && transform.order < movement.order) {
-                            this.ordered.add(transform);
-                            this.ordered.add(movement);
+                            this.orderedPackets.add(transform);
+                            this.orderedPackets.add(movement);
                         } else {
-                            if (movement != null) this.ordered.add(movement);
-                            if (transform != null) this.ordered.add(transform);
+                            if (movement != null) this.orderedPackets.add(movement);
+                            if (transform != null) this.orderedPackets.add(transform);
                         }
                     }
                     default -> {}
                 }
-                this.ordered.add(new QueuedPacket(packet));
+                this.orderedPackets.add(new QueuedPacket(packet));
             }
         }
     }
 
     List<DisplayPacket> drain(Function<ClientboundSetEntityDataPacket, DisplayPacket> wrapMergedMetadata) {
-        List<DisplayPacket> result = new ArrayList<>(this.ordered.size() + this.poses.size());
-        for (QueuedPacket packet : this.ordered) result.add(packet.finish(wrapMergedMetadata));
-        for (QueuedPacket packet : this.poses.values()) result.add(packet.finish(wrapMergedMetadata));
-        this.ordered.clear();
-        this.poses.clear();
+        List<DisplayPacket> result = new ArrayList<>(this.orderedPackets.size() + this.coalescedPoses.size());
+        for (QueuedPacket packet : this.orderedPackets) result.add(packet.finish(wrapMergedMetadata));
+        for (QueuedPacket packet : this.coalescedPoses.values()) result.add(packet.finish(wrapMergedMetadata));
+        this.orderedPackets.clear();
+        this.coalescedPoses.clear();
         return result;
     }
 

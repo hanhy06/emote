@@ -11,8 +11,8 @@ import type { PalAnimation, PalExpression, PalKeyframe } from "./emotecraftBinar
 import { createEmotecraftNodes, createEmotecraftSlices, EMOTECRAFT_PIVOTS, EMOTECRAFT_PLAYER_PARTS, EMOTECRAFT_RENDER_SCALE } from "./emotecraftPlayerRig";
 
 export function createEmotecraftAnimationIR(animation: PalAnimation, name: string, diagnostics: ConversionIssue[]): { ir: AnimationIR; imported: Record<string, ImportedNode> } {
-  const duration = Math.max(0.05, animation.lengthTicks / 20);
-  parseAnimationDuration(sourceSecondsTime(duration));
+  const durationSeconds = Math.max(0.05, animation.lengthTicks / 20);
+  parseAnimationDuration(sourceSecondsTime(durationSeconds));
   const nodes: Record<string, NodeIR> = { scene: { transform: [{ id: "scale", op: "scale", value: [EMOTECRAFT_RENDER_SCALE, EMOTECRAFT_RENDER_SCALE, EMOTECRAFT_RENDER_SCALE] }] } };
   const tracks: TrackIR[] = [];
   const values: Record<string, SharedValueIR> = {};
@@ -24,7 +24,9 @@ export function createEmotecraftAnimationIR(animation: PalAnimation, name: strin
     const base = `pal_${sanitizeResourcePath(name, "bone").replaceAll("/", "_")}`;
     let id = base;
     for (let suffix = 2; usedIds.has(id) || usedIds.has(`${id}_lower`); suffix++) id = `${base}_${suffix}`;
-    usedIds.add(id); usedIds.add(`${id}_lower`); boneIds.set(name, id);
+    usedIds.add(id);
+    usedIds.add(`${id}_lower`);
+    boneIds.set(name, id);
   }
   const hasLoopSeam = animation.format === "player_animator" && animation.loop !== "once";
   const returnTick = animation.loop === "loop_from_tick" ? animation.loopStartTick : 0;
@@ -33,7 +35,8 @@ export function createEmotecraftAnimationIR(animation: PalAnimation, name: strin
   const channelValue = (id: string, frames: readonly PalKeyframe[], fallback: number, angular: boolean, factor: number): ScalarIR => {
     if (!frames.length) return fallback;
     const curve = affineCurveIR(channelDriver(frames, angular), [factor], [0]);
-    const first = frames[0], last = frames.at(-1)!;
+    const first = frames[0];
+    const last = frames.at(-1)!;
     const returned = frames.find((frame) => frame.endTick > returnTick) ?? last;
     if (!hasLoopSeam && !hasBeginTransition && !hasEndTransition) {
       values[id] = { ...curve, base: [fallback] };
@@ -42,13 +45,13 @@ export function createEmotecraftAnimationIR(animation: PalAnimation, name: strin
     values[`${id}_sample`] = { ...curve, base: [fallback] };
     let sample = `q.value('${id}_sample', 0)`;
     if (hasLoopSeam) {
-      const loopLength = animation.lengthTicks - returnTick;
+      const loopLengthTicks = animation.lengthTicks - returnTick;
       const startTick = Math.min(last.endTick, animation.lengthTicks);
       const easing = animation.easeBeforeKeyframe ? returned : last;
-      const seam = affineCurveIR(channelDriver([{ startTick, endTick: returned.endTick + loopLength,
+      const seam = affineCurveIR(channelDriver([{ startTick, endTick: returned.endTick + loopLengthTicks,
         start: last.end, end: returned.end, easing: easing.easing, easingArgs: easing.easingArgs }], angular), [factor], [0]);
       values[`${id}_loop_tail`] = { ...seam, base: [fallback] };
-      values[`${id}_loop_start`] = { ...structuredClone(seam), base: [fallback], time_offset: `${loopLength}t` };
+      values[`${id}_loop_start`] = { ...structuredClone(seam), base: [fallback], time_offset: `${loopLengthTicks}t` };
       sample = `(q.loop_count > 0 && q.anim_time_ticks >= ${returned.startTick} && q.anim_time_ticks < ${returned.endTick} ? q.value('${id}_loop_start', 0) : q.anim_time_ticks >= ${last.endTick} ? q.value('${id}_loop_tail', 0) : ${sample})`;
     }
     let result = sample;
@@ -62,12 +65,12 @@ export function createEmotecraftAnimationIR(animation: PalAnimation, name: strin
     }
     if (hasBeginTransition) {
       let incoming = sample;
-      const length = first.endTick - first.startTick;
-      if (length > 0) {
-        const progress = `(math.clamp((q.anim_time_ticks - ${first.startTick}) / ${length}, 0, 1))`;
+      const transitionDurationTicks = first.endTick - first.startTick;
+      if (transitionDurationTicks > 0) {
+        const progress = `(math.clamp((q.anim_time_ticks - ${first.startTick}) / ${transitionDurationTicks}, 0, 1))`;
         values[`${id}_begin_start`] = { type: "expression", base: [fallback], value: [affineScalarIR(scalar(first.start, angular, false, progress), factor)] };
         values[`${id}_begin_target`] = { type: "expression", base: [fallback], value: [affineScalarIR(scalar(first.end, angular, false, progress), factor)] };
-        values[`${id}_fade_in`] = { ...channelDriver([{ startTick: 0, endTick: length, start: 0, end: 1, easing: "easeinoutsine", easingArgs: [] }], false), base: [1] };
+        values[`${id}_fade_in`] = { ...channelDriver([{ startTick: 0, endTick: transitionDurationTicks, start: 0, end: 1, easing: "easeinoutsine", easingArgs: [] }], false), base: [1] };
         values[`${id}_begin`] = { type: "expression", base: [fallback], value: [{ molang:
           `q.value('${id}_begin_start', 0); return ${fallback} + (q.value('${id}_begin_target', 0) - ${fallback}) * q.value('${id}_fade_in', 0);` }] };
         const active = `q.anim_time_ticks >= ${first.startTick} && q.anim_time_ticks < ${first.endTick}${hasLoopSeam && returned === first ? " && q.loop_count == 0" : ""}`;
@@ -124,7 +127,8 @@ export function createEmotecraftAnimationIR(animation: PalAnimation, name: strin
       const original = boneIds.get(name)!;
       let id = `${original}_inherited`;
       for (let suffix = 2; usedIds.has(id); suffix++) id = `${original}_inherited_${suffix}`;
-      usedIds.add(id); inherited.set(name, id);
+      usedIds.add(id);
+      inherited.set(name, id);
       nodes[id] = { ...structuredClone(nodes[original]), parent: inheritParent(animation.parents[name] ?? "body") };
       for (const track of tracks.filter((track) => track.target.node === original)) {
         const inheritedTrack = structuredClone(track);
@@ -139,14 +143,21 @@ export function createEmotecraftAnimationIR(animation: PalAnimation, name: strin
     }
   }
   const imported = createEmotecraftNodes(slices);
-  for (const slice of slices) nodes[slice.id] = { ...importedNodeIR(imported[slice.id], `${boneIds.get(slice.source.bone)!}${slice.lower ? "_lower" : ""}`), source: { editor_node_id: slice.id, node_id: slice.source.bone } };
-  for (const name of names) if (!EMOTECRAFT_PLAYER_PARTS.some((part) => part.bone === name) && name !== "body") {
-    const id = boneIds.get(name)!;
-    diagnostics.push({ severity: "warning", code: "emotecraft_logical_bone", message: `${name} is preserved as a logical node; geometry is unavailable.`, sourcePath: `bones.${name}` });
-    imported[id] = { type: "anchor", binding: { sourceNodeId: name } };
+  for (const slice of slices) {
+    nodes[slice.id] = {
+      ...importedNodeIR(imported[slice.id], `${boneIds.get(slice.source.bone)!}${slice.lower ? "_lower" : ""}`),
+      source: { editor_node_id: slice.id, node_id: slice.source.bone },
+    };
+  }
+  for (const name of names) {
+    if (!EMOTECRAFT_PLAYER_PARTS.some((part) => part.bone === name) && name !== "body") {
+      const id = boneIds.get(name)!;
+      diagnostics.push({ severity: "warning", code: "emotecraft_logical_bone", message: `${name} is preserved as a logical node; geometry is unavailable.`, sourcePath: `bones.${name}` });
+      imported[id] = { type: "anchor", binding: { sourceNodeId: name } };
+    }
   }
   const ir: AnimationIR = { id: `emote:${sanitizeResourcePath(name)}`, metadata: { name, description: `${name} emote.` }, nodes,
-    animation: { duration: `${duration}s`, playback: { mode: animation.loop === "loop_from_tick" ? "loop" : animation.loop, loop_start: `${animation.loop === "loop_from_tick" ? animation.loopStartTick : 0}t` }, tracks, ...(Object.keys(values).length ? { values } : {}) },
+    animation: { duration: `${durationSeconds}s`, playback: { mode: animation.loop === "loop_from_tick" ? "loop" : animation.loop, loop_start: `${animation.loop === "loop_from_tick" ? animation.loopStartTick : 0}t` }, tracks, ...(Object.keys(values).length ? { values } : {}) },
     source: { uuid: animation.uuid, format: animation.format, begin_tick: animation.beginTick, end_tick: animation.endTick, effects: structuredClone(animation.effects) } };
   return { ir, imported };
 }
@@ -174,20 +185,24 @@ function channelDriver(frames: readonly PalKeyframe[], angular: boolean): CurveI
     }
   };
   for (const frame of frames) {
-    const start = scalar(frame.start, angular), end = scalar(frame.end, angular);
+    const start = scalar(frame.start, angular);
+    const end = scalar(frame.end, angular);
     const argument = (index: number): PalExpression | undefined => frame.easingArgs[index]?.length ? frame.easingArgs[index].join(";") : undefined;
     put(frame.startTick, start);
-    if (frame.endTick === frame.startTick) { put(frame.endTick, end); continue; }
+    if (frame.endTick === frame.startTick) {
+      put(frame.endTick, end);
+      continue;
+    }
     let segment: SegmentIR;
     if (frame.easing === "constant") segment = { interpolation: "step" };
     else if (frame.easing === "catmullrom" && frame.easingArgs.length >= 2) segment = { interpolation: "catmull_rom", previous: [scalar(argument(0) ?? 0, angular, true)], following: [scalar(argument(1) ?? 0, angular, true)] };
     else if (frame.easing === "bezier" && frame.easingArgs.length >= 2) {
-      const duration = (frame.endTick - frame.startTick) / 20;
+      const segmentDurationSeconds = (frame.endTick - frame.startTick) / 20;
       const outTime = frame.easingArgs.length > 3 ? argument(3) ?? 0.1 : 0.1;
       const outValue = frame.easingArgs.length > 3 ? argument(2) ?? 0 : 0;
       segment = { interpolation: "bezier", control_order: "in_out", handles: [{
-        out: { time: affineScalarIR(scalar(outTime, false), 1 / duration), value: scalar(outValue, angular, true), relative: true, clamp: "rescale_value" },
-        in: { time: affineScalarIR(scalar(argument(1) ?? 0, false), 1 / duration, 1), value: scalar(argument(0) ?? 0, angular, true), relative: true, clamp: "rescale_value" },
+        out: { time: affineScalarIR(scalar(outTime, false), 1 / segmentDurationSeconds), value: scalar(outValue, angular, true), relative: true, clamp: "rescale_value" },
+        in: { time: affineScalarIR(scalar(argument(1) ?? 0, false), 1 / segmentDurationSeconds, 1), value: scalar(argument(0) ?? 0, angular, true), relative: true, clamp: "rescale_value" },
       }] };
     } else if (frame.easing === "catmullrom" || frame.easing === "bezier") segment = { interpolation: "linear" };
     else segment = { interpolation: "linear", easing: blockbenchEasingIR(frame.easing, [argument(0) ?? (frame.easing === "step" ? 2 : /bounce$/.test(frame.easing) ? 0.5 : 1)]) };

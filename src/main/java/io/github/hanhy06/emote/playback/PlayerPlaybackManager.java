@@ -26,14 +26,15 @@ import org.jspecify.annotations.Nullable;
 import java.util.*;
 
 public final class PlayerPlaybackManager {
-    public static PlayerPlaybackManager INSTANCE;
-
     private static final List<EquipmentSlot> PLAYER_EQUIPMENT_SLOTS = List.of(
         EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND, EquipmentSlot.FEET,
         EquipmentSlot.LEGS, EquipmentSlot.CHEST, EquipmentSlot.HEAD
     );
     private static final List<Pair<EquipmentSlot, ItemStack>> EMPTY_EQUIPMENT = PLAYER_EQUIPMENT_SLOTS.stream()
         .map(slot -> Pair.of(slot, ItemStack.EMPTY)).toList();
+
+    public static PlayerPlaybackManager INSTANCE;
+
     private final PlaybackEngine engine;
     private final PlayerSkinManager skins;
     private final List<PlaybackStateListener> listeners = new ArrayList<>();
@@ -44,18 +45,23 @@ public final class PlayerPlaybackManager {
         this.skins = skins;
         skins.addReadyListener(this::refreshPlayerSkin);
     }
+
     public void register() {
         EntityTrackingEvents.START_TRACKING.register(this::handleStartTracking);
     }
+
     public void addStateListener(PlaybackStateListener listener) { this.listeners.add(Objects.requireNonNull(listener)); }
+
     public @Nullable PlaybackSession findActive(UUID playerId) {
         PlayerPlayback playback = this.playerSessions.get(playerId);
         return playback == null ? null : playback.session();
     }
+
     public @Nullable PlayerPlaybackState playerState(UUID playerId) {
         PlayerPlayback playback = this.playerSessions.get(playerId);
         return playback == null ? null : playback.playerState();
     }
+
     public int activePlayerCount() { return this.playerSessions.size(); }
 
     public PlayResult start(ServerPlayer player, PreparedEmote emote, PlaybackPlacement placement) {
@@ -72,10 +78,15 @@ public final class PlayerPlaybackManager {
         PlaybackEngine.Lifecycle lifecycle = new PlaybackEngine.Lifecycle() {
             private int notifiedListeners;
             private boolean started;
-            @Override public void onRegistered(PlaybackSession session) {
+
+            @Override
+            public void onRegistered(PlaybackSession session) {
                 playerSessions.put(player.getUUID(), new PlayerPlayback(session, playerState));
+                for (PlaybackStateListener listener : playbackListeners) listener.onRegistered(player, session, playerState);
             }
-            @Override public void onStarted(PlaybackSession session) {
+
+            @Override
+            public void onStarted(PlaybackSession session) {
                 this.started = true;
                 hidePlayer(player, playerState);
                 for (PlaybackStateListener listener : playbackListeners) {
@@ -84,29 +95,39 @@ public final class PlayerPlaybackManager {
                     if (!engine.contains(session)) break;
                 }
             }
-            @Override public @Nullable PlaybackStopReason beforeTick(PlaybackSession session) {
+
+            @Override
+            public @Nullable PlaybackStopReason beforeTick(PlaybackSession session) {
                 if (!player.isAlive() || EmoteMod.SERVER.getPlayerList().getPlayer(player.getUUID()) != player
                     || !player.level().dimension().equals(session.levelKey())) return PlaybackStopReason.PLAYER_UNAVAILABLE;
                 if (playerState.behavior().stopConditions().submerge() && player.isUnderWater()) return PlaybackStopReason.SUBMERGED;
                 if (shouldStopForMovement(player, playerState)) return PlaybackStopReason.MOVED;
                 return null;
             }
-            @Override public void onFrameApplied(PlaybackSession session) {
+
+            @Override
+            public void onFrameApplied(PlaybackSession session) {
                 if (playerState.behavior().hidden() && !player.isInvisible()) {
                     player.setInvisible(true);
                     syncPlayerVisibility(player);
                 }
             }
-            @Override public RootTransform resolveActorPlacement(PlaybackSession session) {
+
+            @Override
+            public RootTransform resolveActorPlacement(PlaybackSession session) {
                 Vec3 position = playerState.behavior().stopConditions().movementDistance() == 0
                     ? player.position() : playerState.startPosition();
                 return RootTransform.create(position, player.getYRot());
             }
-            @Override public void onClosing(PlaybackSession session) {
+
+            @Override
+            public void onClosing(PlaybackSession session) {
                 PlayerPlayback active = playerSessions.get(player.getUUID());
                 if (active != null && active.session() == session) playerSessions.remove(player.getUUID());
             }
-            @Override public void onStopped(PlaybackSession session, PlaybackStopReason reason) {
+
+            @Override
+            public void onStopped(PlaybackSession session, PlaybackStopReason reason) {
                 if (this.started) restorePlayerVisibility(player, playerState);
                 for (int listenerIndex = 0; listenerIndex < playbackListeners.size(); listenerIndex++) {
                     if (listenerIndex < this.notifiedListeners) playbackListeners.get(listenerIndex).onStopped(player, session, playerState, reason);
@@ -114,9 +135,14 @@ public final class PlayerPlaybackManager {
                 }
             }
         };
-        var result = this.engine.start(new PlaybackEngine.Request(player.level(), root, emote,
-            Map.of("actor", player), PlayerMolangQueries.forPlayer(player), player.createCommandSourceStack(),
-            preparation.textures(), lifecycle, placement.mode(), false), findActive(player.getUUID()));
+        var result = this.engine.start(
+            new PlaybackEngine.Request(
+                player.level(), root, emote,
+                Map.of("actor", player), PlayerMolangQueries.forPlayer(player), player.createCommandSourceStack(),
+                preparation.textures(), lifecycle, placement.mode(), false
+            ),
+            findActive(player.getUUID())
+        );
         return switch (result) {
             case PlaybackEngine.StartResult.Success success -> new PlayResult.Success(success.session().view());
             case PlaybackEngine.StartResult.Failure failure -> PlayResult.failure(failure.message());
@@ -124,6 +150,7 @@ public final class PlayerPlaybackManager {
     }
 
     public @Nullable PlaybackSession stop(ServerPlayer player) { return stop(player, PlaybackStopReason.MANUAL); }
+
     public @Nullable PlaybackSession stop(ServerPlayer player, PlaybackStopReason reason) {
         PlaybackSession session = findActive(player.getUUID());
         return session == null ? null : this.engine.stop(session, reason);
@@ -134,6 +161,7 @@ public final class PlayerPlaybackManager {
             this.engine.stop(playback.session(), reason);
         }
     }
+
     private void refreshPlayerSkin(UUID playerId) {
         PlaybackSession session = findActive(playerId);
         ServerPlayer player = EmoteMod.SERVER.getPlayerList().getPlayer(playerId);

@@ -60,7 +60,9 @@ public final class SkinBakeCoordinator implements ConfigListener {
             try {
                 return PlayerSkinSource.fromPng(this.baker.normalize(this.skinClient.downloadSkin(source.textureUrl()), source.slimModel()));
             } catch (IOException | InterruptedException exception) {
-                if (exception instanceof InterruptedException) Thread.currentThread().interrupt();
+                if (exception instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
                 throw new CompletionException(exception);
             }
         }, net.minecraft.util.Util.nonCriticalIoPool());
@@ -68,12 +70,14 @@ public final class SkinBakeCoordinator implements ConfigListener {
 
     public synchronized PlayerSkinPreparation prepare(PlayerSkinSource source, Set<PlayerSkinRegion> requiredRegions) {
         if (this.stopping) return new PlayerSkinPreparation(null, PlayerSkinPreparation.State.UNAVAILABLE, 0);
-        Map<PlayerSkinRegion, String> stored = this.cache.peek(source.textureHash(), source.slimModel());
+        Map<PlayerSkinRegion, String> cachedTextures = this.cache.peek(source.textureHash(), source.slimModel());
         Map<PlayerSkinRegion, String> ready = new HashMap<>();
-        if (stored != null) {
+        if (cachedTextures != null) {
             for (PlayerSkinRegion region : requiredRegions) {
-                String url = stored.get(region);
-                if (url != null) ready.put(region, url);
+                String url = cachedTextures.get(region);
+                if (url != null) {
+                    ready.put(region, url);
+                }
             }
             if (this.cache.markUsed(source.textureHash(), source.slimModel())) {
                 long cacheEpoch = this.cache.epoch();
@@ -81,19 +85,19 @@ public final class SkinBakeCoordinator implements ConfigListener {
                 this.executor.execute(() -> this.cache.touch(source.textureHash(), source.slimModel(), cacheEpoch));
             }
         }
-        int progress = requiredRegions.isEmpty() ? 100 : ready.size() * 100 / requiredRegions.size();
+        int progressPercent = requiredRegions.isEmpty() ? 100 : ready.size() * 100 / requiredRegions.size();
         Map<PlayerSkinRegion, String> skin = ready.isEmpty() ? null : Map.copyOf(ready);
-        if (progress == 100) {
+        if (progressPercent == 100) {
             return new PlayerSkinPreparation(skin, PlayerSkinPreparation.State.READY, 100);
         }
 
         PlayerSkinSource.Key key = new PlayerSkinSource.Key(source.textureHash(), source.slimModel());
         removeExpiredFailures();
         if (this.failures.containsKey(key)) {
-            return new PlayerSkinPreparation(skin, PlayerSkinPreparation.State.FAILED, progress);
+            return new PlayerSkinPreparation(skin, PlayerSkinPreparation.State.FAILED, progressPercent);
         }
-        if (stored != null && !hasUploadProvider()) {
-            return new PlayerSkinPreparation(skin, PlayerSkinPreparation.State.UNAVAILABLE, progress);
+        if (cachedTextures != null && !hasUploadProvider()) {
+            return new PlayerSkinPreparation(skin, PlayerSkinPreparation.State.UNAVAILABLE, progressPercent);
         }
 
         Bake bake = this.bakes.get(key);
@@ -110,7 +114,7 @@ public final class SkinBakeCoordinator implements ConfigListener {
             Bake scheduled = bake;
             this.executor.execute(() -> bake(key, scheduled));
         }
-        return new PlayerSkinPreparation(skin, PlayerSkinPreparation.State.PREPARING, progress);
+        return new PlayerSkinPreparation(skin, PlayerSkinPreparation.State.PREPARING, progressPercent);
     }
 
     @Override
@@ -194,15 +198,15 @@ public final class SkinBakeCoordinator implements ConfigListener {
                 Set<PlayerSkinRegion> missing;
                 Set<UUID> completedSubscribers = null;
                 Listener completionListener = null;
-                boolean unavailable;
+                boolean providerUnavailable;
                 synchronized (this) {
                     if (!isCurrent(key, bake)) {
                         return;
                     }
                     missing = new LinkedHashSet<>(bake.requiredRegions);
                     missing.removeAll(ready.keySet());
-                    unavailable = !missing.isEmpty() && !hasUploadProvider();
-                    if (missing.isEmpty() || unavailable) {
+                    providerUnavailable = !missing.isEmpty() && !hasUploadProvider();
+                    if (missing.isEmpty() || providerUnavailable) {
                         this.bakes.remove(key, bake);
                         completedSubscribers = Set.copyOf(bake.subscribers);
                         completionListener = this.listener;
@@ -211,8 +215,11 @@ public final class SkinBakeCoordinator implements ConfigListener {
                 if (completedSubscribers != null) {
                     if (!isCurrent(bake.generation)) return;
                     for (UUID subscriber : completedSubscribers) {
-                        if (unavailable) completionListener.onUnavailable(subscriber, bake.generation);
-                        else completionListener.onReady(subscriber, bake.generation);
+                        if (providerUnavailable) {
+                            completionListener.onUnavailable(subscriber, bake.generation);
+                        } else {
+                            completionListener.onReady(subscriber, bake.generation);
+                        }
                     }
                     return;
                 }
@@ -225,7 +232,9 @@ public final class SkinBakeCoordinator implements ConfigListener {
                 for (PlayerSkinRegion region : missing) {
                     byte[] png = this.baker.bake(prepared, region);
                     String url = texture(png, source.slimModel(), bake.generation, bake.cacheEpoch).get();
-                    synchronized (this) { if (!isCurrent(key, bake)) return; }
+                    synchronized (this) {
+                        if (!isCurrent(key, bake)) return;
+                    }
                     if (!this.cache.save(source.textureHash(), source.slimModel(), Map.of(region, url), bake.cacheEpoch)) {
                         if (!isCurrent(bake.generation)) return;
                         throw new IOException("Could not save baked skin texture");
@@ -264,11 +273,17 @@ public final class SkinBakeCoordinator implements ConfigListener {
     ) {
         try {
             String url = this.cache.loadContent(contentKey, cacheEpoch);
-            if (!isCurrent(expectedGeneration)) { result.cancel(false); return; }
+            if (!isCurrent(expectedGeneration)) {
+                result.cancel(false);
+                return;
+            }
             if (url == null) {
                 url = uploadWithSelectedProvider(contentKey, png, slimModel);
                 if (!this.cache.saveContent(contentKey, url, cacheEpoch)) {
-                    if (!isCurrent(expectedGeneration)) { result.cancel(false); return; }
+                    if (!isCurrent(expectedGeneration)) {
+                        result.cancel(false);
+                        return;
+                    }
                     throw new IOException("Could not save uploaded skin texture");
                 }
             }
