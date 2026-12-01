@@ -41,7 +41,7 @@ export function convertEmotecraftSong(packet: NonNullable<EmotecraftFile["song"]
     };
   }
 
-  const commandsByTime = new Map<number, string[]>();
+  const commandsByTimeSeconds = new Map<number, string[]>();
   const solo = song.hasSolo();
   let ignoredCustomNotes = 0;
   let ignoredPitchNotes = 0;
@@ -56,8 +56,8 @@ export function convertEmotecraftSong(packet: NonNullable<EmotecraftFile["song"]
         ignoredCustomNotes++;
         continue;
       }
-      const time = songTick / song.getTempo();
-      if (time < 0 || time > durationTicks / 20) {
+      const noteTimeSeconds = songTick / song.getTempo();
+      if (noteTimeSeconds < 0 || noteTimeSeconds > durationTicks / 20) {
         truncatedNotes++;
         continue;
       }
@@ -70,9 +70,9 @@ export function convertEmotecraftSong(packet: NonNullable<EmotecraftFile["song"]
       }
       ignoredPanning ||= (layer.stereo ?? 0) !== 0 || (note.panning ?? 0) !== 0;
       const command = `playsound minecraft:block.note_block.${instrument} record @a ~ ~ ~ ${formatNumber(volume)} ${formatNumber(pitch)} 0`;
-      const commands = commandsByTime.get(time) ?? [];
+      const commands = commandsByTimeSeconds.get(noteTimeSeconds) ?? [];
       commands.push(command);
-      commandsByTime.set(time, commands);
+      commandsByTimeSeconds.set(noteTimeSeconds, commands);
     }
   }
 
@@ -103,9 +103,9 @@ export function convertEmotecraftSong(packet: NonNullable<EmotecraftFile["song"]
     message: "The embedded NBS song loop is not independent from the emote timeline and was ignored.",
   });
 
-  const events = [...commandsByTime.entries()]
+  const events = [...commandsByTimeSeconds.entries()]
     .sort(([first], [second]) => first - second)
-    .map(([time, commands]) => ({ time: sourceSecondsTime(time), source: { type: "player" as const }, origin: { type: "root" as const }, action: { type: "commands" as const, commands } }));
+    .map(([noteTimeSeconds, commands]) => ({ time: sourceSecondsTime(noteTimeSeconds), source: { type: "player" as const }, origin: { type: "root" as const }, action: { type: "commands" as const, commands } }));
   return { events, diagnostics };
 }
 

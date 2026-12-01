@@ -100,9 +100,9 @@ export function decodeEmotecraft(bytes: Uint8Array): EmotecraftFile {
   for (let index = 0; index < subPacketCount; index++) {
     const id = reader.readUint8();
     const version = reader.readUint8();
-    const size = reader.readInt32();
-    if (size < 0 || size > reader.remaining) throw new Error(`Invalid Emotecraft sub-packet size ${size}.`);
-    const packet = reader.subReader(size);
+    const packetSizeBytes = reader.readInt32();
+    if (packetSizeBytes < 0 || packetSizeBytes > reader.remaining) throw new Error(`Invalid Emotecraft sub-packet size ${packetSizeBytes}.`);
+    const packet = reader.subReader(packetSizeBytes);
 
     if (id === ANIMATION_PACKET) {
       if (version !== ANIMATION_VERSION) throw new Error(`Unsupported Emotecraft animation packet version ${version} (0x99). Only version ${ANIMATION_VERSION} is supported.`);
@@ -182,20 +182,21 @@ function readBone(reader: BinaryReader, startsFromDefault: boolean): PalBoneAnim
   };
 }
 
+// V6 stores segment lengths; accumulate them into animation tick positions.
 function readKeyframes(reader: BinaryReader, startsFromDefault: boolean, scale: boolean): PalKeyframe[] {
   const count = reader.readCount("keyframes");
   const result: PalKeyframe[] = [];
-  let elapsed = 0;
+  let elapsedTicks = 0;
   for (let index = 0; index < count; index++) {
     const combined = reader.readVarInt();
     const flags = combined & 0xf;
     const easing = EASINGS[combined >>> 4] ?? "linear";
     const end = (flags & 1) !== 0 ? reader.readFloat32() : readExpressionProgram(reader);
-    const length = (flags & 4) !== 0 ? 0 : (flags & 8) !== 0 ? 1 : reader.readFloat32();
+    const durationTicks = (flags & 4) !== 0 ? 0 : (flags & 8) !== 0 ? 1 : reader.readFloat32();
     const easingArgs = (flags & 2) !== 0 ? reader.readList(() => readExpressions(reader)) : [];
     const start = result.length > 0 ? result[result.length - 1].end : startsFromDefault ? (scale ? 1 : 0) : end;
-    result.push({ startTick: elapsed, endTick: elapsed + length, start, end, easing, easingArgs });
-    elapsed += length;
+    result.push({ startTick: elapsedTicks, endTick: elapsedTicks + durationTicks, start, end, easing, easingArgs });
+    elapsedTicks += durationTicks;
   }
   return result;
 }
