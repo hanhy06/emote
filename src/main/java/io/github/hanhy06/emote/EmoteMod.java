@@ -79,7 +79,7 @@ public class EmoteMod implements ModInitializer {
         PlaybackCooldownService cooldowns = new PlaybackCooldownService();
         ApiEventDispatcher apiEvents = new ApiEventDispatcher();
         EmotePlayService play = new EmotePlayService(catalog, cooldowns, playback, apiEvents);
-        GeyserCompat geyser = new GeyserCompat(configManager, play);
+        GeyserCompat geyser = new GeyserCompat(configManager, play, catalog);
         GeyserCompat.INSTANCE = geyser;
         playback.addStateListener(geyser);
         EmoteQueryService queries = new EmoteQueryService(catalog, play);

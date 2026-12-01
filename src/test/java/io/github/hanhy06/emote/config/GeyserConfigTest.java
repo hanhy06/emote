@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -16,6 +17,7 @@ class GeyserConfigTest {
     void defaultMappingsRoundTripAndReferToBundledEmotesWhileExplicitEmptyDisablesThem() throws Exception {
         var json = GeyserConfig.defaults().toJson();
         GeyserConfig config = GeyserConfig.read(json);
+        assertEquals(2, json.size());
         var mappings = json.getAsJsonObject("mappings");
         assertEquals(5, mappings.size());
         for (var mapping : mappings.entrySet()) {
@@ -27,70 +29,73 @@ class GeyserConfigTest {
                 assertEquals(emoteId, bundled.get("id").getAsString());
             }
             assertEquals(bedrockId, config.toBedrock(emoteId));
-            assertEquals(emoteId, config.toEmote(bedrockId));
+            assertEquals(emoteId, config.toEmote(bedrockId, List.of()));
             assertEquals(bedrockId, read("{}").toBedrock(emoteId));
             assertNull(read("{\"mappings\": {}}").toBedrock(emoteId));
         }
     }
 
     @Test
-    void resolvesDirectMappingsBeforeOrderedFullMatchRulesInBothDirections() {
-        GeyserConfig config = read("""
-            {
-              "mappings": {"pack:direct": "%s"},
-              "emote_to_bedrock": [
-                {"pattern": "pack:(.*)", "replacement": "%s"},
-                {"pattern": "pack:direct", "replacement": "%s"}
-              ],
-              "bedrock_to_emote": [
-                {"pattern": ".*", "replacement": "first"},
-                {"pattern": "%s", "replacement": "later"}
-              ]
-            }
-            """.formatted(UUID_ONE, UUID_TWO, UUID_TWO, UUID_ONE));
-
-        assertEquals(UUID_ONE, config.toBedrock("pack:direct"));
-        assertEquals(UUID_TWO, config.toBedrock("pack:other"));
-        assertNull(config.toBedrock("other:emote"));
-        assertEquals("pack:direct", config.toEmote(UUID_ONE));
-        assertEquals("first", config.toEmote(UUID_TWO));
-    }
-
-    @Test
-    void allowsManyToOneRegexAndSupportsCaptureGroups() {
-        GeyserConfig config = read("""
-            {
-              "emote_to_bedrock": [{"pattern": "pack:(.*)", "replacement": "%s"}],
-              "bedrock_to_emote": [{"pattern": "([a]{8})-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "replacement": "pack:$1"}]
-            }
-            """.formatted(UUID_ONE));
-
-        assertEquals(UUID_ONE, config.toBedrock("pack:first"));
-        assertEquals(UUID_ONE, config.toBedrock("pack:second"));
-        assertEquals("pack:aaaaaaaa", config.toEmote(UUID_ONE));
-    }
-
-    @Test
-    void normalizesStrictUuidValuesAndRoundTripsJson() {
+    void prefersLiteralIdsInBothDirectionsAndPreservesRegexOrderThroughJson() {
         GeyserConfig config = read("""
             {
               "enabled": false,
-              "mappings": {" pack:wave ": "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"},
-              "emote_to_bedrock": [{"pattern": "pack:(.*)", "replacement": "%s"}],
-              "bedrock_to_emote": [{"pattern": "([b]{8})-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "replacement": "pack:$1"}]
+              "mappings": {
+                "pack:.*": "%s",
+                "pack:direct": "%s",
+                "pack:canonical": "%s",
+                "pack:another": "%s",
+                "pack:later.*": "%s"
+              }
             }
-            """.formatted(UUID_TWO));
-        GeyserConfig roundTrip = read(config.toJson().toString());
+            """.formatted(UUID_ONE, UUID_TWO, UUID_ONE, UUID_ONE, UUID_TWO));
+        GeyserConfig roundTrip = GeyserConfig.read(config.toJson());
 
         assertFalse(roundTrip.enabled());
-        assertEquals(UUID_ONE, roundTrip.toBedrock("pack:wave"));
-        assertEquals(UUID_TWO, roundTrip.toBedrock("pack:other"));
-        assertEquals("pack:wave", roundTrip.toEmote("AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"));
-        assertEquals("pack:bbbbbbbb", roundTrip.toEmote(UUID_TWO));
+        assertEquals(UUID_TWO, roundTrip.toBedrock("pack:direct"));
+        assertEquals(UUID_ONE, roundTrip.toBedrock("pack:later1"));
+        assertEquals("pack:canonical", roundTrip.toEmote(UUID_ONE, List.of("pack:aaa")));
+        assertEquals("pack:direct", roundTrip.toEmote(UUID_TWO, List.of("pack:later1")));
+        assertNull(roundTrip.toBedrock("other:emote"));
     }
 
     @Test
-    void rejectsInvalidDirectMappingsAndRegexConfigurationOnLoad() {
+    void resolvesRegexOnlyReverseMappingsFromLoadedIdsWithoutUsingShadowedRules() {
+        GeyserConfig config = read("""
+            {"mappings": {"pack:wave(?:_.*)?": "%s", "pack:.*": "%s"}}
+            """.formatted(UUID_ONE, UUID_TWO));
+        var loaded = List.of("pack:wave_z", "pack:other", "pack:wave_a");
+
+        assertEquals(UUID_ONE, config.toBedrock("pack:wave_z"));
+        assertEquals("pack:wave_a", config.toEmote(UUID_ONE, loaded));
+        assertEquals("pack:other", config.toEmote(UUID_TWO, loaded));
+        assertNull(config.toEmote(UUID_ONE, List.of("other:wave")));
+        assertNull(config.toEmote(UUID_TWO, List.of("pack:wave_z")));
+    }
+
+    @Test
+    void usesAccessControlLiteralAndRegexMatchingIncludingFullMatches() {
+        GeyserConfig config = read("""
+            {"mappings": {"pack:hello.short": "%s", "pack:hello_(a|b)": "%s"}}
+            """.formatted(UUID_ONE.toUpperCase(), UUID_TWO));
+        var access = new AccessConfig.PermissionEntry(AccessConfig.DEFAULT_PERMISSION,
+            List.of("pack:hello.short", "pack:hello_(a|b)"), java.util.Optional.empty(), java.util.Optional.empty());
+        for (String id : List.of("pack:hello.short", "pack:helloXshort", "pack:hello_a", "pack:hello_b", "pack:hello_ab", "xpack:hello_a")) {
+            assertEquals(access.matchesEmote(id), config.toBedrock(id) != null, id);
+        }
+        assertEquals(UUID_ONE, config.toBedrock("pack:hello.short"));
+        assertEquals("pack:hello.short", config.toEmote(UUID_ONE.toUpperCase(), List.of()));
+        assertNull(config.toEmote(" " + UUID_ONE, List.of("pack:hello.short")));
+
+        GeyserConfig wildcard = read("""
+            {"mappings": {"*": "%s"}}
+            """.formatted(UUID_ONE));
+        assertEquals("a:first", wildcard.toEmote(UUID_ONE, List.of("z:last", "a:first")));
+        assertEquals(UUID_ONE, GeyserConfig.read(wildcard.toJson()).toBedrock("other:any"));
+    }
+
+    @Test
+    void rejectsInvalidUuidPatternsAndNormalizedDuplicateKeys() {
         assertThrows(IllegalArgumentException.class, () -> read("""
             {"mappings": {"x": "not-a-uuid"}}
             """));
@@ -101,32 +106,8 @@ class GeyserConfigTest {
             {"mappings": {"x": "%s", " x ": "%s"}}
             """.formatted(UUID_ONE, UUID_TWO)));
         assertThrows(IllegalArgumentException.class, () -> read("""
-            {"mappings": {"x": "%s", "y": "%s"}}
-            """.formatted(UUID_ONE, UUID_ONE.toUpperCase())));
-        assertThrows(IllegalArgumentException.class, () -> read("""
-            {"emote_to_bedrock": [{"pattern": "[", "replacement": "x"}]}
-            """));
-        assertThrows(IllegalArgumentException.class, () -> read("""
-            {"emote_to_bedrock": [{"pattern": "x", "replacement": "$1"}]}
-            """));
-        assertThrows(IllegalArgumentException.class, () -> read("""
-            {"emote_to_bedrock": [{"pattern": "(x)", "replacement": "$١"}]}
-            """));
-    }
-
-    @Test
-    void returnsNoMappingForInvalidUuidOrInvalidRegexProducedValues() {
-        GeyserConfig config = read("""
-            {
-              "emote_to_bedrock": [{"pattern": "bad", "replacement": "not-a-uuid"}],
-              "bedrock_to_emote": [{"pattern": ".*", "replacement": "   "}]
-            }
-            """);
-
-        assertNull(config.toBedrock("bad"));
-        assertNull(config.toEmote(UUID_ONE));
-        assertNull(config.toEmote("not-a-uuid"));
-        assertNull(config.toEmote(" " + UUID_ONE));
+            {"mappings": {"[": "%s"}}
+            """.formatted(UUID_ONE)));
     }
 
     private static GeyserConfig read(String json) {
