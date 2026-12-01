@@ -58,39 +58,41 @@ export function importGeckoLibProject(project: GeckoLibBbmodelProject, sourceNam
       bone.nodes.push({ id: bone.id, localMatrix });
       if (bone.sourceElement) diagnostics.push({ severity: "warning", code: `${DIAGNOSTIC_PREFIX}_logical_node`, message: `${bone.group.name} (${bone.sourceElement.type}) is preserved as a logical node; geometry is unavailable.`, sourcePath: bone.uuid });
       if (bone.sourceElement?.type === "camera") diagnostics.push({ severity: "warning", code: `${DIAGNOSTIC_PREFIX}_camera_ignored`, message: "Camera control was omitted; camera transforms remain as logical nodes.", sourcePath: bone.uuid });
-    } else for (const [cubeIndex, cube] of playableCubes.entries()) {
-      const nodeId = cubeIndex === 0 ? bone.id : uniqueCubeNodeId(bone, cube, cubeIndex, nodeIds);
-      const hiddenAccessory = isHiddenAccessoryBone(bone);
-      const inflate = cube.inflate ?? 0;
-      const bounds = {
-        from: [cube.from[0] - bone.group.origin[0] - inflate, cube.from[1] - bone.group.origin[1] - inflate, cube.from[2] - bone.group.origin[2] - inflate],
-        to: [cube.to[0] - bone.group.origin[0] + inflate, cube.to[1] - bone.group.origin[1] + inflate, cube.to[2] - bone.group.origin[2] + inflate],
-      };
-      let conversionMatrix = hiddenAccessory ? undefined : cubePlayerHeadMatrix(cube, bone, bounds);
-      if (!hiddenAccessory && !conversionMatrix) throw new ConversionError(`invalid_${DIAGNOSTIC_PREFIX}_cube`, `Cube ${cube.name ?? cube.uuid} cannot be fitted to a player head.`, cube.uuid);
-      const skin = hiddenAccessory ? undefined : skinAssignments.get(cube);
-      const localMatrix = cubeLocalMatrix(cube, bone);
-      bone.nodes.push({ id: nodeId, localMatrix });
-      const modelPath = `${projectPath}/${nodeId}`;
-      const modelGeometry = writeCubeResources(cube, bone.group.origin, project.resolution, project.textures, namespace, modelPath, resources);
-      if (modelGeometry && conversionMatrix) conversionMatrix = matrix4ToRowMajor(modelGeometry.clone().invert().multiply(new Matrix4().fromArray(conversionMatrix).transpose()), `Cube ${cube.uuid} skin fitting`);
-      nodes[nodeId] = {
-        binding: {
-          sourceNodeId: sourceIds.get(cube)!, skinSceneId: skinSceneIds.get(bone.uuid)!,
-          ...(skin ? { skinGroupId: `${skinSceneIds.get(bone.uuid)}:${skin.part}_${skin.order}` } : {}),
-        },
-        type: "item_display",
-        visible: true,
-        displayContext: "none",
-        itemStack: {
-          id: "minecraft:paper",
-          count: 1,
-          components: [{ name: "minecraft:item_model", value: serializeSnbtString(`${namespace}:${modelPath}`) }],
-        },
-        ...(conversionMatrix ? { playerHeadConversionMatrix: conversionMatrix } : {}),
-        ...(modelGeometry ? { modelGeometryMatrix: matrix4ToRowMajor(modelGeometry, `Cube ${cube.uuid} model geometry`) } : {}),
-        ...(skin ? { suggestedSkin: skin } : {}),
-      };
+    } else {
+      for (const [cubeIndex, cube] of playableCubes.entries()) {
+        const nodeId = cubeIndex === 0 ? bone.id : uniqueCubeNodeId(bone, cube, cubeIndex, nodeIds);
+        const hiddenAccessory = isHiddenAccessoryBone(bone);
+        const inflate = cube.inflate ?? 0;
+        const bounds = {
+          from: [cube.from[0] - bone.group.origin[0] - inflate, cube.from[1] - bone.group.origin[1] - inflate, cube.from[2] - bone.group.origin[2] - inflate],
+          to: [cube.to[0] - bone.group.origin[0] + inflate, cube.to[1] - bone.group.origin[1] + inflate, cube.to[2] - bone.group.origin[2] + inflate],
+        };
+        let conversionMatrix = hiddenAccessory ? undefined : cubePlayerHeadMatrix(cube, bone, bounds);
+        if (!hiddenAccessory && !conversionMatrix) throw new ConversionError(`invalid_${DIAGNOSTIC_PREFIX}_cube`, `Cube ${cube.name ?? cube.uuid} cannot be fitted to a player head.`, cube.uuid);
+        const skin = hiddenAccessory ? undefined : skinAssignments.get(cube);
+        const localMatrix = cubeLocalMatrix(cube, bone);
+        bone.nodes.push({ id: nodeId, localMatrix });
+        const modelPath = `${projectPath}/${nodeId}`;
+        const modelGeometry = writeCubeResources(cube, bone.group.origin, project.resolution, project.textures, namespace, modelPath, resources);
+        if (modelGeometry && conversionMatrix) conversionMatrix = matrix4ToRowMajor(modelGeometry.clone().invert().multiply(new Matrix4().fromArray(conversionMatrix).transpose()), `Cube ${cube.uuid} skin fitting`);
+        nodes[nodeId] = {
+          binding: {
+            sourceNodeId: sourceIds.get(cube)!, skinSceneId: skinSceneIds.get(bone.uuid)!,
+            ...(skin ? { skinGroupId: `${skinSceneIds.get(bone.uuid)}:${skin.part}_${skin.order}` } : {}),
+          },
+          type: "item_display",
+          visible: true,
+          displayContext: "none",
+          itemStack: {
+            id: "minecraft:paper",
+            count: 1,
+            components: [{ name: "minecraft:item_model", value: serializeSnbtString(`${namespace}:${modelPath}`) }],
+          },
+          ...(conversionMatrix ? { playerHeadConversionMatrix: conversionMatrix } : {}),
+          ...(modelGeometry ? { modelGeometryMatrix: matrix4ToRowMajor(modelGeometry, `Cube ${cube.uuid} model geometry`) } : {}),
+          ...(skin ? { suggestedSkin: skin } : {}),
+        };
+      }
     }
     for (const [locatorIndex, locator] of bone.locators.entries()) {
       const nodeId = uniqueLocatorNodeId(bone, locator, locatorIndex, nodeIds);
@@ -99,7 +101,7 @@ export function importGeckoLibProject(project: GeckoLibBbmodelProject, sourceNam
       nodes[nodeId] = {
         binding: { sourceNodeId: locator.uuid },
         type: "anchor",
-        };
+      };
     }
   }
 
@@ -173,7 +175,9 @@ function buildBoneEntries(project: BlockbenchCubeProject): BoneEntry[] {
     const element = elements.get(entry);
     return element !== undefined && (!element.type || element.type === "cube" || element.type === "locator");
   }));
-  project.outliner.forEach((entry) => { if (typeof entry !== "string" || !rootElements.has(entry)) visit(entry); });
+  project.outliner.forEach((entry) => {
+    if (typeof entry !== "string" || !rootElements.has(entry)) visit(entry);
+  });
   if (rootElements.size) {
     let uuid = "root";
     for (let suffix = 2; entries.some((bone) => bone.uuid === uuid) || groups.has(uuid) || elements.has(uuid); suffix++) uuid = `root_${suffix}`;
@@ -280,37 +284,37 @@ function importEffectEvents(
   for (const [animatorId, animator] of Object.entries(animation.animators)) {
     if (!isEffectAnimator(animatorId, animator)) continue;
     for (const [keyframeIndex, keyframe] of (animator.keyframes ?? []).entries()) {
-      const time = keyframe.time;
+      const animationTimeSeconds = keyframe.time;
       const sourcePath = `animations[${animationIndex}].animators.${animatorId}.keyframes[${keyframeIndex}]`;
       if (!["sound", "particle", "timeline"].includes(keyframe.channel)) {
-        diagnostics.push({ severity: "warning", code: `${DIAGNOSTIC_PREFIX}_effect_ignored`, message: `${animation.name} at ${time * 20}t: an unsupported effect was omitted.`, sourcePath });
+        diagnostics.push({ severity: "warning", code: `${DIAGNOSTIC_PREFIX}_effect_ignored`, message: `${animation.name} at ${animationTimeSeconds * 20}t: an unsupported effect was omitted.`, sourcePath });
         continue;
       }
       for (const point of keyframe.data_points) {
         if (keyframe.channel !== "timeline" && !point.effect?.trim()) {
-          diagnostics.push({ severity: "warning", code: `${DIAGNOSTIC_PREFIX}_effect_ignored`, message: `${animation.name} at ${time * 20}t: an effect without a resource identifier was omitted.`, sourcePath });
+          diagnostics.push({ severity: "warning", code: `${DIAGNOSTIC_PREFIX}_effect_ignored`, message: `${animation.name} at ${animationTimeSeconds * 20}t: an effect without a resource identifier was omitted.`, sourcePath });
           continue;
         }
         const origin = blockbenchEffectOrigin(point.locator, bones);
-        if (point.locator?.trim() && origin.type === "root") diagnostics.push({ severity: "warning", code: `${DIAGNOSTIC_PREFIX}_effect_origin_approximated`, message: `${animation.name} at ${time * 20}t: effect locator could not be resolved; the root position is used. Review and edit the event.`, sourcePath });
+        if (point.locator?.trim() && origin.type === "root") diagnostics.push({ severity: "warning", code: `${DIAGNOSTIC_PREFIX}_effect_origin_approximated`, message: `${animation.name} at ${animationTimeSeconds * 20}t: effect locator could not be resolved; the root position is used. Review and edit the event.`, sourcePath });
         if (keyframe.channel === "sound" && point.effect?.trim()) {
-          appendTimelineEvent(events, time, { source: { type: "player" }, origin, action: { type: "commands", commands: [`playsound ${point.effect.trim()} master @s ~ ~ ~`] } });
+          appendTimelineEvent(events, animationTimeSeconds, { source: { type: "player" }, origin, action: { type: "commands", commands: [`playsound ${point.effect.trim()} master @s ~ ~ ~`] } });
         } else if (keyframe.channel === "particle" && point.effect?.trim()) {
-          appendTimelineEvent(events, time, { source: { type: "server" }, origin, action: { type: "commands", commands: [`particle ${point.effect.trim()} ~ ~ ~`] } });
+          appendTimelineEvent(events, animationTimeSeconds, { source: { type: "server" }, origin, action: { type: "commands", commands: [`particle ${point.effect.trim()} ~ ~ ~`] } });
           if (point.script?.trim()) diagnostics.push({
             severity: "warning",
             code: `${DIAGNOSTIC_PREFIX}_particle_script_ignored`,
-            message: `${animation.name} at ${time * 20}t: particle pre-effect script was omitted. Review and edit the event.`,
+            message: `${animation.name} at ${animationTimeSeconds * 20}t: particle pre-effect script was omitted. Review and edit the event.`,
             sourcePath,
           });
         } else if (keyframe.channel === "timeline") {
           const lines = (point.script ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
           const commands = lines.map((line) => line.replace(/^\//, "").trim()).filter(Boolean);
-          if (commands.length) appendTimelineEvent(events, time, { source: { type: "player" }, origin, action: { type: "commands", commands } });
+          if (commands.length) appendTimelineEvent(events, animationTimeSeconds, { source: { type: "player" }, origin, action: { type: "commands", commands } });
           if (lines.some((line) => !line.startsWith("/"))) diagnostics.push({
             severity: "warning",
             code: `${DIAGNOSTIC_PREFIX}_instruction_approximated`,
-            message: `${animation.name} at ${time * 20}t: uninterpreted instructions were kept as commands; behavior may differ. Review and edit them.`,
+            message: `${animation.name} at ${animationTimeSeconds * 20}t: uninterpreted instructions were kept as commands; behavior may differ. Review and edit them.`,
             sourcePath,
           });
         }
@@ -320,8 +324,8 @@ function importEffectEvents(
   return events.sort((first, second) => parseAnimationSeconds(first.time) - parseAnimationSeconds(second.time));
 }
 
-function appendTimelineEvent(events: TimelineEventIR[], time: number, event: EventIR): void {
-  events.push({ ...event, time: sourceSecondsTime(time) });
+function appendTimelineEvent(events: TimelineEventIR[], animationTimeSeconds: number, event: EventIR): void {
+  events.push({ ...event, time: sourceSecondsTime(animationTimeSeconds) });
 }
 
 function collectBoneAnimatorDiagnostics(animation: BbAnimation, animationIndex: number, bone: BoneEntry, animator: BbAnimator | undefined, diagnostics: ConversionIssue[]): void {
@@ -337,9 +341,13 @@ function cubeLocalMatrix(cube: BbCube, bone: BoneEntry): Matrix4 {
   const rotation = [cubeRotation[0], cubeRotation[1], cubeRotation[2]];
   if (rotation.every((value) => Math.abs(value) <= 1e-7)) return new Matrix4();
   const cubeOrigin = cube.origin ?? bone.group.origin;
-  const origin = [(cubeOrigin[0] - bone.group.origin[0]) / 16, (cubeOrigin[1] - bone.group.origin[1]) / 16, (cubeOrigin[2] - bone.group.origin[2]) / 16];
-  return composeDegreesTransform(origin, rotation, [1, 1, 1])
-    .multiply(new Matrix4().makeTranslation(-origin[0], -origin[1], -origin[2]));
+  const localPivotBlocks = [
+    (cubeOrigin[0] - bone.group.origin[0]) / 16,
+    (cubeOrigin[1] - bone.group.origin[1]) / 16,
+    (cubeOrigin[2] - bone.group.origin[2]) / 16,
+  ];
+  return composeDegreesTransform(localPivotBlocks, rotation, [1, 1, 1])
+    .multiply(new Matrix4().makeTranslation(-localPivotBlocks[0], -localPivotBlocks[1], -localPivotBlocks[2]));
 }
 
 function locatorLocalMatrix(locator: BbLocator, bone: BoneEntry): Matrix4 {

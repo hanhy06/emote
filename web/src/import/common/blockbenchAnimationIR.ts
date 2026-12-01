@@ -31,35 +31,39 @@ export function blockbenchEffectOrigin(locator: string | undefined, bones: reado
   return matchingBones.length === 1 ? { type: "node", node: `group:${matchingBones[0].uuid}` } : { type: "root" };
 }
 
+// Preserve pre/post values and neighboring source keys rather than sampling the curve into poses.
 export function blockbenchCurveIR(frames: readonly BbKeyframe[]): CurveIR | undefined {
   if (!frames.length) return undefined;
-  const grouped: BbKeyframe[][] = [];
-  for (const frame of [...frames].sort((a, b) => a.time - b.time)) {
-    if (grouped.at(-1)?.[0].time === frame.time) grouped.at(-1)!.push(frame);
-    else grouped.push([frame]);
+  const keyframeGroups: BbKeyframe[][] = [];
+  for (const frame of [...frames].sort((first, second) => first.time - second.time)) {
+    if (keyframeGroups.at(-1)?.[0].time === frame.time) keyframeGroups.at(-1)!.push(frame);
+    else keyframeGroups.push([frame]);
   }
   const values = (frame: BbKeyframe, post: boolean): VectorValueIR => {
     const point = frame.data_points[post ? frame.data_points.length - 1 : 0];
     return [point?.x, point?.y, point?.z].map((value) => scalarIR(value ?? (frame.channel === "scale" ? 1 : 0)));
   };
-  const keys: CurveKeyIR[] = grouped.map((group) => group.length === 1 && group[0].data_points.length === 1 ? { time: sourceSecondsTime(group[0].time), value: values(group[0], true) }
+  const keys: CurveKeyIR[] = keyframeGroups.map((group) => group.length === 1 && group[0].data_points.length === 1
+    ? { time: sourceSecondsTime(group[0].time), value: values(group[0], true) }
     : { time: sourceSecondsTime(group[0].time), pre: values(group[0], false), post: values(group.at(-1)!, true) });
-  const segments: SegmentIR[] = grouped.slice(0, -1).map((group, index) => {
-    const left = group.at(-1)!, right = grouped[index + 1][0];
+  const segments: SegmentIR[] = keyframeGroups.slice(0, -1).map((group, index) => {
+    const left = group.at(-1)!;
+    const right = keyframeGroups[index + 1][0];
     if (left.interpolation === "step") return { interpolation: "step" };
     const interpolation = left.interpolation === "catmullrom" || right.interpolation === "catmullrom" ? "catmull_rom"
       : left.interpolation === "bezier" || right.interpolation === "bezier" ? "bezier" : "linear";
     if (interpolation === "catmull_rom") {
-      const previous = grouped[index - 1];
-      const following = grouped[index + 2];
+      const previous = keyframeGroups[index - 1];
+      const following = keyframeGroups[index + 2];
       return { interpolation: "catmull_rom", ...(previous && left.data_points.length === 1 ? { previous: values(previous.at(-1)!, true) } : {}),
         ...(following && right.data_points.length === 1 ? { following: values(following[0], false) } : {}) };
     }
     if (interpolation === "bezier") {
-      const duration = right.time - left.time;
+      const segmentDurationSeconds = right.time - left.time;
       const handleTime = (raw: number | string, incoming: boolean) => {
-        const time = affineScalarIR(scalarIR(raw), 1 / duration, incoming ? 1 : 0);
-        return typeof time === "number" ? Math.max(0, Math.min(1, time)) : { molang: mapMolangResult(time.molang, (result) => `math.clamp(${result}, 0, 1)`) };
+        const normalizedTime = affineScalarIR(scalarIR(raw), 1 / segmentDurationSeconds, incoming ? 1 : 0);
+        return typeof normalizedTime === "number" ? Math.max(0, Math.min(1, normalizedTime))
+          : { molang: mapMolangResult(normalizedTime.molang, (result) => `math.clamp(${result}, 0, 1)`) };
       };
       return { interpolation: "bezier", handles: [0, 1, 2].map((axis) => ({
         out: { time: handleTime(left.bezier_right_time?.[axis] ?? 0.1, false), value: scalarIR(left.bezier_right_value?.[axis] ?? 0), relative: true },

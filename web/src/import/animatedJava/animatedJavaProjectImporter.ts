@@ -35,10 +35,13 @@ interface AnimatedJavaAnimationState {
 }
 
 export function importAnimatedJavaProject(input: ImportInput, project: AjProject): ImportedProject {
-  project = { ...project, groups: project.groups ?? [], elements: project.elements.map((element) => {
-    const visibility = (element as { visibility?: unknown }).visibility;
-    return visibility === "true" || visibility === "false" ? { ...element, visibility: visibility === "true" } : element;
-  }) };
+  project = {
+    ...project, groups: project.groups ?? [],
+    elements: project.elements.map((element) => {
+      const visibility = (element as { visibility?: unknown }).visibility;
+      return visibility === "true" || visibility === "false" ? { ...element, visibility: visibility === "true" } : element;
+    }),
+  };
   if (!["animated-java:format/blueprint", "animated_java_blueprint"].includes(project.meta.format)) {
     throw new Error(`Unsupported Animated Java project format: ${project.meta.format}`);
   }
@@ -166,7 +169,9 @@ function resolveAnimatedJavaAnimationState(
         const value = frame.data_points.at(-1)?.x;
         if (value !== undefined) {
           const visible = typeof value === "number" ? value !== 0 : value === "true" || value === "1" ? true : value === "false" || value === "0" ? false : value;
-          for (const nodeId of projectOutputNodeIds(animatorId, graph, bindings)) stateFrames.push({ nodeId, time: frame.time, visible });
+          for (const nodeId of projectOutputNodeIds(animatorId, graph, bindings)) {
+            stateFrames.push({ nodeId, timeSeconds: frame.time, visible });
+          }
         }
         continue;
       }
@@ -203,12 +208,20 @@ function resolveAnimatedJavaAnimationState(
           if (events.reduce((count, event) => count + (event.action.type === "commands" ? event.action.commands.length : 0), 0) > 1) throw new ConversionError(
             "unsupported_animated_java_conditional_commands", `${source.name} at ${frame.time * 20}t: a conditional command batch requires one shared condition evaluation and cannot be represented by Animation v5.`, sourcePath,
           );
-          for (const event of events) if (event.action.type === "commands") event.action.commands = event.action.commands.map((command) => `execute ${condition} run ${command}`);
+          for (const event of events) {
+            if (event.action.type === "commands") {
+              event.action.commands = event.action.commands.map((command) => `execute ${condition} run ${command}`);
+            }
+          }
         }
       }
     }
   }
-  return { startEvents: start, timelineEvents: timeline.sort((first, second) => parseAnimationSeconds(first.time) - parseAnimationSeconds(second.time)), nodeFrames: stateFrames };
+  return {
+    startEvents: start,
+    timelineEvents: timeline.sort((first, second) => parseAnimationSeconds(first.time) - parseAnimationSeconds(second.time)),
+    nodeFrames: stateFrames,
+  };
 }
 
 function nativeStartEvents(project: AjProject, nodes: Record<string, ImportedNode>, graph: ProjectTransformGraph, bindings: ProjectNodeBindings): EventIR[] {
@@ -340,7 +353,11 @@ function nativeFunctionEvents(source: AjProjectAnimation, project: AjProject, bi
         if (condition && commands.length > 1) throw new ConversionError("unsupported_animated_java_conditional_commands", `${source.name} at ${frame.time * 20}t: a conditional command batch requires one shared condition evaluation and cannot be represented by Animation v5.`, sourcePath);
         if (point.repeat) diagnostics.push({ severity: "warning", code: "animated_java_repeating_function_ignored", message: `${source.name} at ${frame.time * 20}t: repeating function behavior was converted to a single timeline event. Review and edit the event.`, sourcePath });
         if (locator && !locatorNode) throw new ConversionError("animated_java_function_origin_missing", `${source.name} at ${frame.time * 20}t: locator function has no output node.`, sourcePath);
-        result.push({ time: sourceSecondsTime(frame.time), source: { type: "player" }, origin: locatorNode ? { type: "node", node: locatorNode, rotation: "origin" } : { type: "root" }, action: { type: "commands", commands: condition ? commands.map((command) => `execute ${condition} run ${command}`) : commands } });
+        result.push({
+          time: sourceSecondsTime(frame.time), source: { type: "player" },
+          origin: locatorNode ? { type: "node", node: locatorNode, rotation: "origin" } : { type: "root" },
+          action: { type: "commands", commands: condition ? commands.map((command) => `execute ${condition} run ${command}`) : commands },
+        });
       }
     }
   }
@@ -371,7 +388,7 @@ function collectVariantFrames(
   bindings: ProjectNodeBindings,
   variantId: string,
   variant: Record<string, unknown>,
-  time: number,
+  timeSeconds: number,
 ): void {
   const excluded = new Set(Array.isArray(variant.excluded_nodes) ? variant.excluded_nodes.filter((value): value is string => typeof value === "string") : []);
   const configId = typeof variant.uuid === "string" ? variant.uuid : variantId;
@@ -381,22 +398,24 @@ function collectVariantFrames(
     const configs = (element as Record<string, unknown>).configs;
     const config = (isRecord(configs) && isRecord(configs.variants) ? configs.variants[configId] : undefined)
       ?? (isDefault && isRecord(configs) ? configs.default : undefined);
-    if (isRecord(config)) collectVariantConfigFrame(frames, events, element.uuid, config, time);
+    if (isRecord(config)) collectVariantConfigFrame(frames, events, element.uuid, config, timeSeconds);
   }
   for (const group of graph.groups.values()) {
     if (excluded.has(group.uuid)) continue;
     const config = group.configs?.variants?.[configId] ?? (isDefault ? group.configs?.default : undefined);
     if (!isRecord(config)) continue;
-    for (const nodeId of bindings.get(group.uuid) ?? []) if (nodes[nodeId]?.type === "item_display") collectVariantConfigFrame(frames, events, nodeId, config, time);
+    for (const nodeId of bindings.get(group.uuid) ?? []) {
+      if (nodes[nodeId]?.type === "item_display") collectVariantConfigFrame(frames, events, nodeId, config, timeSeconds);
+    }
   }
 }
 
-function collectVariantConfigFrame(frames: ProjectNodeStateFrame[], events: TimelineEventIR[], nodeId: string, config: Record<string, unknown>, time: number): void {
+function collectVariantConfigFrame(frames: ProjectNodeStateFrame[], events: TimelineEventIR[], nodeId: string, config: Record<string, unknown>, timeSeconds: number): void {
   const visible = typeof config.invisible === "boolean" ? !config.invisible : undefined;
   const nbt = nativeDisplayConfigNbt(config);
-  if (visible !== undefined || nbt) frames.push({ nodeId, time, ...(visible === undefined ? {} : { visible }), ...(nbt ? { nbt: readDisplayNbt(nbt) } : {}) });
+  if (visible !== undefined || nbt) frames.push({ nodeId, timeSeconds, ...(visible === undefined ? {} : { visible }), ...(nbt ? { nbt: readDisplayNbt(nbt) } : {}) });
   const onApply = stringField(config, "on_apply_function") ?? stringField(config, "onApplyFunction");
-  if (onApply) events.push({ time: sourceSecondsTime(time), source: { type: "node", node: nodeId, attachment: "display" }, origin: { type: "root", rotation: "origin" }, action: { type: "commands", commands: functionCommands(onApply) } });
+  if (onApply) events.push({ time: sourceSecondsTime(timeSeconds), source: { type: "node", node: nodeId, attachment: "display" }, origin: { type: "root", rotation: "origin" }, action: { type: "commands", commands: functionCommands(onApply) } });
 }
 
 function projectOutputNodeIds(sourceId: string, graph: ProjectTransformGraph, bindings: ProjectNodeBindings, includeDescendants = true): string[] {
@@ -413,7 +432,9 @@ function projectOutputNodeIds(sourceId: string, graph: ProjectTransformGraph, bi
 }
 
 function projectGroupDescendsFrom(id: string, ancestorId: string, graph: ProjectTransformGraph): boolean {
-  for (let current = graph.groupParents.get(id); current; current = graph.groupParents.get(current)) if (current === ancestorId) return true;
+  for (let current = graph.groupParents.get(id); current; current = graph.groupParents.get(current)) {
+    if (current === ancestorId) return true;
+  }
   return false;
 }
 
