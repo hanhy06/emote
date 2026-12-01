@@ -240,7 +240,7 @@ public record AccessConfig(List<String> disabled, List<PermissionEntry> permissi
         }
     }
 
-    private static Pattern compileIdPattern(String source) {
+    static Pattern compileIdPattern(String source) {
         return Identifier.tryParse(source) != null
             ? Pattern.compile(source, Pattern.LITERAL)
             : Pattern.compile(source);
