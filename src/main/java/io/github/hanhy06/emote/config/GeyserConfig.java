@@ -1,17 +1,14 @@
 package io.github.hanhy06.emote.config;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
-import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 public final class GeyserConfig {
     private static final Pattern UUID_PATTERN = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
@@ -25,190 +22,77 @@ public final class GeyserConfig {
     );
 
     private final boolean enabled;
-    private final Map<String, String> emoteToBedrock;
-    private final Map<String, String> bedrockToEmote;
-    private final List<RegexMapping> emoteToBedrockPatterns;
-    private final List<RegexMapping> bedrockToEmotePatterns;
+    private final List<Mapping> mappings;
 
-    private GeyserConfig(boolean enabled, Map<String, String> emoteToBedrock,
-                         List<RegexMapping> emoteToBedrockPatterns, List<RegexMapping> bedrockToEmotePatterns) {
+    private GeyserConfig(boolean enabled, Map<String, String> mappings) {
         this.enabled = enabled;
-        this.emoteToBedrock = Map.copyOf(emoteToBedrock);
-        Map<String, String> reverse = new LinkedHashMap<>();
-        emoteToBedrock.forEach((emote, bedrock) -> reverse.put(bedrock, emote));
-        this.bedrockToEmote = Map.copyOf(reverse);
-        this.emoteToBedrockPatterns = List.copyOf(emoteToBedrockPatterns);
-        this.bedrockToEmotePatterns = List.copyOf(bedrockToEmotePatterns);
+        this.mappings = mappings.entrySet().stream().map(entry -> new Mapping(
+            entry.getKey().equals("*") ? Pattern.compile(".*") : AccessConfig.compileIdPattern(entry.getKey()), entry.getValue()
+        )).toList();
     }
 
     public static GeyserConfig read(JsonObject object) {
-        if (object == null) {
-            return defaults();
+        if (object == null) return defaults();
+        JsonElement enabledElement = object.get("enabled");
+        if (enabledElement != null && !enabledElement.isJsonNull()
+            && (!enabledElement.isJsonPrimitive() || !enabledElement.getAsJsonPrimitive().isBoolean())) {
+            throw new IllegalArgumentException("enabled must be a boolean");
         }
-        boolean enabled = readBoolean(object, "enabled", true);
+        boolean enabled = enabledElement == null || enabledElement.isJsonNull() || enabledElement.getAsBoolean();
         JsonElement mappingsElement = object.get("mappings");
-        Map<String, String> mappings = new LinkedHashMap<>(mappingsElement == null || mappingsElement.isJsonNull() ? DEFAULT_MAPPINGS : Map.of());
-        if (mappingsElement != null && !mappingsElement.isJsonNull()) {
-            if (!mappingsElement.isJsonObject()) {
-                throw new IllegalArgumentException("mappings must be an object");
-            }
-            for (Map.Entry<String, JsonElement> entry : mappingsElement.getAsJsonObject().entrySet()) {
-                String emote = entry.getKey().trim();
-                if (emote.isEmpty()) {
-                    throw new IllegalArgumentException("mapping emote id must not be empty");
-                }
-                if (mappings.containsKey(emote)) {
-                    throw new IllegalArgumentException("duplicate emote id in mappings: " + emote);
-                }
-                String bedrock = normalizeUuid(readString(entry.getValue(), "mapping UUID"));
-                if (mappings.containsValue(bedrock)) {
-                    throw new IllegalArgumentException("duplicate Bedrock UUID in mappings: " + bedrock);
-                }
-                mappings.put(emote, bedrock);
-            }
+        if (mappingsElement == null || mappingsElement.isJsonNull()) return new GeyserConfig(enabled, DEFAULT_MAPPINGS);
+        if (!mappingsElement.isJsonObject()) throw new IllegalArgumentException("mappings must be an object");
+        Map<String, String> mappings = new LinkedHashMap<>();
+        for (var entry : mappingsElement.getAsJsonObject().entrySet()) {
+            String emote = entry.getKey().trim();
+            if (emote.isEmpty()) throw new IllegalArgumentException("mapping emote id or pattern must not be empty");
+            JsonElement value = entry.getValue();
+            String bedrock = value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? normalizeUuid(value.getAsString()) : null;
+            if (bedrock == null) throw new IllegalArgumentException("invalid Bedrock UUID for mapping: " + emote);
+            if (mappings.putIfAbsent(emote, bedrock) != null) throw new IllegalArgumentException("duplicate emote id or pattern in mappings: " + emote);
         }
-        return new GeyserConfig(enabled, mappings,
-            readPatterns(object, "emote_to_bedrock"), readPatterns(object, "bedrock_to_emote"));
+        return new GeyserConfig(enabled, mappings);
     }
 
-    public static GeyserConfig defaults() {
-        return new GeyserConfig(true, DEFAULT_MAPPINGS, List.of(), List.of());
-    }
+    public static GeyserConfig defaults() { return new GeyserConfig(true, DEFAULT_MAPPINGS); }
 
-    public boolean enabled() {
-        return enabled;
-    }
+    public boolean enabled() { return this.enabled; }
 
     public String toBedrock(String emoteId) {
-        if (emoteId == null) {
-            return null;
+        if (emoteId == null) return null;
+        String id = emoteId.trim();
+        for (Mapping mapping : this.mappings) {
+            if (mapping.literal() && mapping.emote().matcher(id).matches()) return mapping.bedrock();
         }
-        String direct = emoteToBedrock.get(emoteId.trim());
-        if (direct != null) {
-            return direct;
-        }
-        return apply(emoteToBedrockPatterns, emoteId, true);
-    }
-
-    public String toEmote(String bedrockUuid) {
-        String normalizedUuid = normalizeUuidOrNull(bedrockUuid);
-        if (normalizedUuid == null) {
-            return null;
-        }
-        String direct = bedrockToEmote.get(normalizedUuid);
-        if (direct != null) {
-            return direct;
-        }
-        return apply(bedrockToEmotePatterns, normalizedUuid, false);
-    }
-
-    public JsonObject toJson() {
-        JsonObject object = new JsonObject();
-        object.addProperty("enabled", enabled);
-        JsonObject mappings = new JsonObject();
-        emoteToBedrock.forEach(mappings::addProperty);
-        object.add("mappings", mappings);
-        object.add("emote_to_bedrock", writePatterns(emoteToBedrockPatterns));
-        object.add("bedrock_to_emote", writePatterns(bedrockToEmotePatterns));
-        return object;
-    }
-
-    private static String apply(List<RegexMapping> mappings, String input, boolean outputUuid) {
-        for (RegexMapping mapping : mappings) {
-            Matcher matcher = mapping.pattern().matcher(input);
-            if (!matcher.matches()) {
-                continue;
-            }
-            try {
-                String result = matcher.replaceFirst(mapping.replacement());
-                return outputUuid ? normalizeUuidOrNull(result) : result.trim().isEmpty() ? null : result.trim();
-            } catch (IllegalArgumentException | IndexOutOfBoundsException exception) {
-                return null;
-            }
+        for (Mapping mapping : this.mappings) {
+            if (!mapping.literal() && mapping.emote().matcher(id).matches()) return mapping.bedrock();
         }
         return null;
     }
 
-    private static List<RegexMapping> readPatterns(JsonObject object, String key) {
-        JsonElement element = object.get(key);
-        if (element == null || element.isJsonNull()) {
-            return List.of();
+    public String toEmote(String bedrockUuid, Collection<String> availableIds) {
+        String bedrock = normalizeUuid(bedrockUuid);
+        if (bedrock == null) return null;
+        for (Mapping mapping : this.mappings) {
+            if (mapping.literal() && mapping.bedrock().equals(bedrock)) return mapping.emote().pattern();
         }
-        if (!element.isJsonArray()) {
-            throw new IllegalArgumentException(key + " must be an array");
-        }
-        List<RegexMapping> mappings = new ArrayList<>();
-        for (JsonElement entry : element.getAsJsonArray()) {
-            if (!entry.isJsonObject()) {
-                throw new IllegalArgumentException(key + " entries must be objects");
-            }
-            JsonObject entryObject = entry.getAsJsonObject();
-            String source = readString(entryObject.get("pattern"), key + " pattern");
-            String replacement = readString(entryObject.get("replacement"), key + " replacement");
-            try {
-                Pattern pattern = Pattern.compile(source);
-                validateReplacement(replacement, pattern.matcher("").groupCount());
-                mappings.add(new RegexMapping(pattern, replacement));
-            } catch (PatternSyntaxException exception) {
-                throw new IllegalArgumentException("invalid regex in " + key + ": " + source, exception);
-            }
-        }
-        return List.copyOf(mappings);
+        return availableIds.stream().filter(id -> bedrock.equals(toBedrock(id))).min(String::compareTo).orElse(null);
     }
 
-    private static void validateReplacement(String replacement, int groupCount) {
-        // Empty groups let Matcher validate replacement syntax without a matching emote ID.
-        try {
-            Pattern.compile("()".repeat(groupCount)).matcher("").replaceFirst(replacement);
-        } catch (IndexOutOfBoundsException exception) {
-            throw new IllegalArgumentException("replacement refers to a missing group: " + replacement, exception);
-        }
-    }
-
-    private static JsonArray writePatterns(List<RegexMapping> mappings) {
-        JsonArray array = new JsonArray();
-        for (RegexMapping mapping : mappings) {
-            JsonObject object = new JsonObject();
-            object.addProperty("pattern", mapping.pattern().pattern());
-            object.addProperty("replacement", mapping.replacement());
-            array.add(object);
-        }
-        return array;
-    }
-
-    private static boolean readBoolean(JsonObject object, String key, boolean defaultValue) {
-        JsonElement element = object.get(key);
-        if (element == null || element.isJsonNull()) {
-            return defaultValue;
-        }
-        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean()) {
-            throw new IllegalArgumentException(key + " must be a boolean");
-        }
-        return element.getAsBoolean();
-    }
-
-    private static String readString(JsonElement element, String name) {
-        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
-            throw new IllegalArgumentException(name + " must be a string");
-        }
-        return element.getAsString();
+    public JsonObject toJson() {
+        JsonObject object = new JsonObject();
+        object.addProperty("enabled", this.enabled);
+        JsonObject mappingsJson = new JsonObject();
+        for (Mapping mapping : this.mappings) mappingsJson.addProperty(mapping.emote().pattern(), mapping.bedrock());
+        object.add("mappings", mappingsJson);
+        return object;
     }
 
     private static String normalizeUuid(String value) {
-        String normalized = normalizeUuidOrNull(value);
-        if (normalized == null) {
-            throw new IllegalArgumentException("invalid Bedrock UUID: " + value);
-        }
-        return normalized;
+        return value != null && UUID_PATTERN.matcher(value).matches() ? value.toLowerCase(Locale.ROOT) : null;
     }
 
-    private static String normalizeUuidOrNull(String value) {
-        if (value == null || !UUID_PATTERN.matcher(value).matches()) {
-            return null;
-        }
-        return value.toLowerCase(Locale.ROOT);
-    }
-
-    private record RegexMapping(Pattern pattern, String replacement) {
+    private record Mapping(Pattern emote, String bedrock) {
+        boolean literal() { return (this.emote.flags() & Pattern.LITERAL) != 0; }
     }
 }

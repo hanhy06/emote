@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -30,9 +31,9 @@ class GeyserConfigReloadTest {
         assertEquals(uuid, manager.getGeyserConfig().toBedrock("hello"));
 
         Files.writeString(file, """
-            {"emote_to_bedrock": [{"pattern": "[", "replacement": "invalid"}]}
-            """);
+            {"mappings": {"[": "%s"}}
+            """.formatted(uuid));
         assertNull(manager.prepare());
-        assertEquals("hello", manager.getGeyserConfig().toEmote(uuid));
+        assertEquals("hello", manager.getGeyserConfig().toEmote(uuid, List.of()));
     }
 }

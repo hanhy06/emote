@@ -10,6 +10,8 @@ import io.github.hanhy06.emote.api.PlaybackStopReason;
 import io.github.hanhy06.emote.application.EmotePlayService;
 import io.github.hanhy06.emote.config.ConfigManager;
 import io.github.hanhy06.emote.config.GeyserConfig;
+import io.github.hanhy06.emote.content.EmoteCatalog;
+import io.github.hanhy06.emote.content.PreparedEmote;
 import io.github.hanhy06.emote.mixin.accessor.EntitySharedFlagsAccessor;
 import io.github.hanhy06.emote.playback.PlaybackSession;
 import io.github.hanhy06.emote.playback.PlaybackStateListener;
@@ -41,13 +43,15 @@ public final class GeyserCompat implements PlaybackStateListener {
 
     private final ConfigManager configs;
     private final EmotePlayService play;
+    private final EmoteCatalog catalog;
     private final Map<Integer, NativePlayback> nativePlaybacks = new HashMap<>();
     private volatile @Nullable MinecraftServer server;
     private @Nullable GeyserBridge gateway;
 
-    public GeyserCompat(ConfigManager configs, EmotePlayService play) {
+    public GeyserCompat(ConfigManager configs, EmotePlayService play, EmoteCatalog catalog) {
         this.configs = configs;
         this.play = play;
+        this.catalog = catalog;
     }
 
     public void register() {
@@ -69,7 +73,7 @@ public final class GeyserCompat implements PlaybackStateListener {
         MinecraftServer server = this.server;
         GeyserConfig config = this.configs.getGeyserConfig();
         if (server == null || !config.enabled()) return false;
-        String emoteId = config.toEmote(bedrockId);
+        String emoteId = config.toEmote(bedrockId, this.catalog.emotes().stream().map(PreparedEmote::id).toList());
         if (emoteId == null) return false;
         server.execute(() -> {
             if (this.server != server || this.configs.getGeyserConfig() != config) return;
