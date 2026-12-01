@@ -8,7 +8,7 @@ import org.geysermc.geyser.api.event.bedrock.ClientEmoteEvent;
 import java.util.UUID;
 
 // Loaded only when Geyser-Fabric is installed; the rest of the mod has no Geyser API types.
-final class GeyserBridge implements GeyserCompat.Gateway {
+final class GeyserBridge {
     private final GeyserApi api = GeyserApi.api();
     private final EventRegistrar registrar = EventRegistrar.of(this);
 
@@ -18,16 +18,13 @@ final class GeyserBridge implements GeyserCompat.Gateway {
         });
     }
 
-    @Override
-    public boolean isBedrock(UUID playerId) { return this.api.connectionByUuid(playerId) != null; }
+    boolean isBedrock(UUID playerId) { return this.api.connectionByUuid(playerId) != null; }
 
-    @Override
-    public void showEmote(UUID viewerId, UUID actorId, String bedrockId) {
+    void showEmote(UUID viewerId, UUID actorId, String bedrockId) {
         var connection = this.api.connectionByUuid(viewerId);
         if (connection == null) return;
         if (connection.entities().byUuid(actorId) instanceof GeyserAvatarEntity avatar) avatar.showEmote(bedrockId, true);
     }
 
-    @Override
-    public void close() { this.api.eventBus().unregisterAll(this.registrar); }
+    void close() { this.api.eventBus().unregisterAll(this.registrar); }
 }

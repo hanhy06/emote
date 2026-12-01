@@ -43,7 +43,7 @@ public final class GeyserCompat implements PlaybackStateListener {
     private final EmotePlayService play;
     private final Map<Integer, NativePlayback> nativePlaybacks = new HashMap<>();
     private volatile @Nullable MinecraftServer server;
-    private @Nullable Gateway gateway;
+    private @Nullable GeyserBridge gateway;
 
     public GeyserCompat(ConfigManager configs, EmotePlayService play) {
         this.configs = configs;
@@ -171,12 +171,6 @@ public final class GeyserCompat implements PlaybackStateListener {
             }
         }
         return packet;
-    }
-
-    interface Gateway {
-        boolean isBedrock(UUID playerId);
-        void showEmote(UUID viewerId, UUID actorId, String bedrockId);
-        void close();
     }
 
     private record NativePlayback(PlaybackSession session, ServerPlayer player, PlayerPlaybackState state, String bedrockId, boolean bedrockInput) {}

@@ -140,7 +140,7 @@ public final class GeyserConfig {
             try {
                 Pattern pattern = Pattern.compile(source);
                 validateReplacement(replacement, pattern.matcher("").groupCount());
-                mappings.add(new RegexMapping(source, replacement, pattern));
+                mappings.add(new RegexMapping(pattern, replacement));
             } catch (PatternSyntaxException exception) {
                 throw new IllegalArgumentException("invalid regex in " + key + ": " + source, exception);
             }
@@ -149,41 +149,19 @@ public final class GeyserConfig {
     }
 
     private static void validateReplacement(String replacement, int groupCount) {
-        for (int index = 0; index < replacement.length(); index++) {
-            char character = replacement.charAt(index);
-            if (character == '\\') {
-                if (++index == replacement.length()) {
-                    throw new IllegalArgumentException("replacement ends with an escape character");
-                }
-            } else if (character == '$') {
-                if (++index == replacement.length() || !isAsciiDigit(replacement.charAt(index))) {
-                    throw new IllegalArgumentException("replacement '$' must be followed by a group number");
-                }
-                int group = replacement.charAt(index) - '0';
-                if (group > groupCount) {
-                    throw new IllegalArgumentException("replacement refers to missing group $" + group);
-                }
-                while (index + 1 < replacement.length() && isAsciiDigit(replacement.charAt(index + 1))) {
-                    int nextGroup = group * 10 + replacement.charAt(index + 1) - '0';
-                    if (nextGroup > groupCount) {
-                        break;
-                    }
-                    index++;
-                    group = nextGroup;
-                }
-            }
+        // Empty groups let Matcher validate replacement syntax without a matching emote ID.
+        try {
+            Pattern.compile("()".repeat(groupCount)).matcher("").replaceFirst(replacement);
+        } catch (IndexOutOfBoundsException exception) {
+            throw new IllegalArgumentException("replacement refers to a missing group: " + replacement, exception);
         }
-    }
-
-    private static boolean isAsciiDigit(char character) {
-        return character >= '0' && character <= '9';
     }
 
     private static JsonArray writePatterns(List<RegexMapping> mappings) {
         JsonArray array = new JsonArray();
         for (RegexMapping mapping : mappings) {
             JsonObject object = new JsonObject();
-            object.addProperty("pattern", mapping.source());
+            object.addProperty("pattern", mapping.pattern().pattern());
             object.addProperty("replacement", mapping.replacement());
             array.add(object);
         }
@@ -223,6 +201,6 @@ public final class GeyserConfig {
         return value.toLowerCase(Locale.ROOT);
     }
 
-    private record RegexMapping(String source, String replacement, Pattern pattern) {
+    private record RegexMapping(Pattern pattern, String replacement) {
     }
 }
