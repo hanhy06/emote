@@ -23,18 +23,20 @@ public record PlaybackStressTestReport(
         double setupSeconds = this.creationMillis / 1_000.0D;
         double cleanupSeconds = this.cleanupMillis / 1_000.0D;
         double serverAndIdleSeconds = Math.max(0.0D, this.elapsedSeconds - setupSeconds - this.emoteProcessingSeconds - cleanupSeconds);
-        double[] seconds = {setupSeconds, this.emoteProcessingSeconds, serverAndIdleSeconds, cleanupSeconds};
-        long[] tenths = new long[seconds.length];
-        long total = Math.round(this.elapsedSeconds * 10.0D);
-        long previous = 0;
-        double cumulative = 0.0D;
-        for (int index = 0; index < seconds.length; index++) {
-            cumulative += seconds[index];
-            long boundary = index == seconds.length - 1 ? total : Math.clamp(Math.round(cumulative * 10.0D), previous, total);
-            tenths[index] = boundary - previous;
-            previous = boundary;
+        double[] phaseSeconds = {setupSeconds, this.emoteProcessingSeconds, serverAndIdleSeconds, cleanupSeconds};
+        long[] phaseTenths = new long[phaseSeconds.length];
+        long totalTenths = Math.round(this.elapsedSeconds * 10.0D);
+        long previousBoundaryTenths = 0;
+        double cumulativeSeconds = 0.0D;
+        for (int phaseIndex = 0; phaseIndex < phaseSeconds.length; phaseIndex++) {
+            cumulativeSeconds += phaseSeconds[phaseIndex];
+            long cumulativeBoundaryTenths = phaseIndex == phaseSeconds.length - 1
+                ? totalTenths
+                : Math.clamp(Math.round(cumulativeSeconds * 10.0D), previousBoundaryTenths, totalTenths);
+            phaseTenths[phaseIndex] = cumulativeBoundaryTenths - previousBoundaryTenths;
+            previousBoundaryTenths = cumulativeBoundaryTenths;
         }
-        return tenths;
+        return phaseTenths;
     }
 
     public double runtimeSeconds() {
@@ -42,7 +44,7 @@ public record PlaybackStressTestReport(
     }
 
     public double observedTps() {
-        double runtimeSeconds = runtimeSeconds();
-        return runtimeSeconds == 0.0D ? 0.0D : this.completedTicks / runtimeSeconds;
+        double elapsedRuntimeSeconds = runtimeSeconds();
+        return elapsedRuntimeSeconds == 0.0D ? 0.0D : this.completedTicks / elapsedRuntimeSeconds;
     }
 }

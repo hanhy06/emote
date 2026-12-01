@@ -53,7 +53,7 @@ export interface BdSourceTransformFrame {
   tick: number;
   matrix: Matrix16;
   interpolation: { type: "step" } | { type: "linear"; durationTicks: number };
-  startInterpolation?: number;
+  interpolationDelayTicks?: number;
 }
 
 export interface BdSourceNbtFrame {
@@ -81,12 +81,12 @@ export function readBdDatapackSource(input: ImportInput): BdDatapackSource {
   return cachedInputValue(input, "bd_datapack_source", () => {
     const archive = readArchive(input);
     const displays = readDisplays(archive.createFunction, archive.namespace);
-    const projected = readAnimations(archive, displays);
-    if (projected.animations.length === 0) {
-      const reasons = projected.diagnostics.map((issue) => issue.message).join(" ");
+    const animationData = readAnimations(archive, displays);
+    if (animationData.animations.length === 0) {
+      const reasons = animationData.diagnostics.map((issue) => issue.message).join(" ");
       throw new Error(`BD Engine datapack does not contain importable animations.${reasons ? ` ${reasons}` : ""}`);
     }
-    return { namespace: archive.namespace, displays, ...projected };
+    return { namespace: archive.namespace, displays, ...animationData };
   });
 }
 
@@ -178,18 +178,18 @@ function readAnimations(
   archive: BdDatapackArchive,
   displays: readonly BdSourceDisplay[],
 ): Pick<BdDatapackSource, "animations" | "droppedCamera" | "diagnostics"> {
-  const grouped = new Map<string, { index: number; path: string; content: string }[]>();
+  const keyframesByAnimation = new Map<string, { index: number; path: string; content: string }[]>();
   for (const [path, content] of archive.files) {
     const match = KEYFRAME_PATH.exec(path);
     if (!match || match[1] !== archive.namespace) continue;
-    const frames = grouped.get(match[2]) ?? [];
+    const frames = keyframesByAnimation.get(match[2]) ?? [];
     frames.push({ index: Number(match[3]), path, content });
-    grouped.set(match[2], frames);
+    keyframesByAnimation.set(match[2], frames);
   }
   const displayByTag = new Map(displays.map((display) => [display.tag, display]));
   let droppedCamera = false;
   const diagnostics: ConversionIssue[] = [];
-  const animations = [...grouped.entries()].sort(([first], [second]) => first.localeCompare(second)).flatMap(([name, frames]) => {
+  const animations = [...keyframesByAnimation.entries()].sort(([first], [second]) => first.localeCompare(second)).flatMap(([name, frames]) => {
     try {
       let animationDroppedCamera = false;
       frames.sort((first, second) => first.index - second.index);
@@ -197,7 +197,7 @@ function readAnimations(
       const nbt = Object.fromEntries(displays.map((display) => [display.id, [] as BdSourceNbtFrame[]]));
       const currentPayloadByTag = new Map(displays.flatMap((display) => display.type === "anchor" ? [] : [[display.tag, display.initialPayload] as const]));
       const currentTransformByTag = new Map(displays.map((display) => [display.tag, display.defaultMatrix]));
-      const durationByTag = new Map(displays.map((display) => [display.tag, display.interpolationDurationTicks ?? 0]));
+      const interpolationDurationTicksByTag = new Map(displays.map((display) => [display.tag, display.interpolationDurationTicks ?? 0]));
       const unresolvedCommands: BdSourceAnimation["unresolvedCommands"] = [];
       for (const frame of frames) {
         const lines = frame.content.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
@@ -257,14 +257,14 @@ function readAnimations(
           const tag = /(?:^|,)tag=([^,\]]+)/.exec(merge[1])?.[1];
           const display = tag ? displayByTag.get(tag) : undefined;
           if (!display) continue;
-          const duration = readIntegerField(merge[2], "interpolation_duration", durationByTag.get(tag!)!);
-          durationByTag.set(tag!, duration);
+          const durationTicks = readIntegerField(merge[2], "interpolation_duration", interpolationDurationTicksByTag.get(tag!)!);
+          interpolationDurationTicksByTag.set(tag!, durationTicks);
           if (matrix) currentTransformByTag.set(tag!, readMatrix(matrix, `${frame.path} ${display.id} transformation`));
           transforms[display.id].push({
             tick: frame.index * TICKS_PER_BD_FRAME,
             matrix: currentTransformByTag.get(tag!)!,
-            interpolation: duration === 0 ? { type: "step" } : { type: "linear", durationTicks: duration },
-            ...(startField ? { startInterpolation: readIntegerField(merge[2], "start_interpolation", 0) } : {}),
+            interpolation: durationTicks === 0 ? { type: "step" } : { type: "linear", durationTicks },
+            ...(startField ? { interpolationDelayTicks: readIntegerField(merge[2], "start_interpolation", 0) } : {}),
           });
         }
       }
@@ -343,7 +343,11 @@ function readIntegerField(compound: string, name: string, fallback: number): num
 }
 
 function parseText(value: string): unknown {
-  try { return JSON.parse(value) as unknown; } catch { return { text: value }; }
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return { text: value };
+  }
 }
 
 function escapeRegExp(value: string): string {

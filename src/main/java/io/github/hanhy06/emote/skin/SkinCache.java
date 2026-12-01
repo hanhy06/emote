@@ -32,7 +32,6 @@ public final class SkinCache {
 
     private final Path skinDirPath;
     private final Object memoryLock = new Object();
-    private long memoryEpoch;
     private final BoundedCache<PlayerSkinSource.Key, Map<PlayerSkinRegion, String>> skinTextures =
         new BoundedCache<>(SKIN_MEMORY_CACHE_MAX_ENTRIES);
     private final BoundedCache<String, String> contentTextureUrls =
@@ -43,6 +42,8 @@ public final class SkinCache {
         .setPrettyPrinting()
         .disableHtmlEscaping()
         .create();
+
+    private long memoryEpoch;
 
     public SkinCache() {
         this(resolveDefaultSkinDirPath());
@@ -69,11 +70,11 @@ public final class SkinCache {
 
     boolean markUsed(String textureHash, boolean slimModel) {
         Path path = resolveFilePath(textureHash, slimModel);
-        long now = System.currentTimeMillis();
+        long nowEpochMillis = System.currentTimeMillis();
         synchronized (this.memoryLock) {
-            Long previous = this.refreshedAccessTimes.get(path);
-            if (previous != null && now - previous < LAST_ACCESS_REFRESH_MILLIS) return false;
-            this.refreshedAccessTimes.put(path, now);
+            Long previousRefreshEpochMillis = this.refreshedAccessTimes.get(path);
+            if (previousRefreshEpochMillis != null && nowEpochMillis - previousRefreshEpochMillis < LAST_ACCESS_REFRESH_MILLIS) return false;
+            this.refreshedAccessTimes.put(path, nowEpochMillis);
             return true;
         }
     }
@@ -238,13 +239,13 @@ public final class SkinCache {
             Integer version = readInt(object, "version");
             String storedHash = readString(object, "content_hash");
             String jobId = readString(object, "job_id");
-            Long submittedAt = readLong(object, "submitted_at");
+            Long submittedAtEpochMillis = readLong(object, "submitted_at");
             if (version == null || version != JOB_CACHE_VERSION || !contentHash.equals(storedHash)
-                || jobId == null || submittedAt == null || submittedAt <= 0L) {
+                || jobId == null || submittedAtEpochMillis == null || submittedAtEpochMillis <= 0L) {
                 clearPendingJob(contentHash);
                 return null;
             }
-            return new PendingJob(jobId, submittedAt);
+            return new PendingJob(jobId, submittedAtEpochMillis);
         } catch (IOException | RuntimeException exception) {
             EmoteMod.LOGGER.warn("Failed to read pending skin upload: {}", filePath, exception);
             return null;
@@ -279,12 +280,12 @@ public final class SkinCache {
         }
         try {
             JsonObject object = JsonFileStore.readObject(filePath);
-            Long retryAfter = object == null ? null : readLong(object, "retry_after");
-            if (retryAfter == null || retryAfter <= nowEpochMillis) {
+            Long retryAfterEpochMillis = object == null ? null : readLong(object, "retry_after");
+            if (retryAfterEpochMillis == null || retryAfterEpochMillis <= nowEpochMillis) {
                 Files.deleteIfExists(filePath);
                 return null;
             }
-            return retryAfter;
+            return retryAfterEpochMillis;
         } catch (IOException | RuntimeException exception) {
             EmoteMod.LOGGER.warn("Failed to read skin upload failure state: {}", filePath, exception);
             return null;
@@ -347,12 +348,12 @@ public final class SkinCache {
 
         int transientFilesDeleted = cleanupTransientFiles(nowEpochMillis);
         List<CacheFile> cacheFiles = listCacheFiles();
-        long retentionCutoff = nowEpochMillis - retentionMillis;
+        long retentionCutoffEpochMillis = nowEpochMillis - retentionMillis;
         int expiredFilesDeleted = 0;
         long retainedBytes = 0L;
         List<CacheFile> retainedFiles = new ArrayList<>(cacheFiles.size());
         for (CacheFile cacheFile : cacheFiles) {
-            if (cacheFile.lastModifiedMillis() < retentionCutoff && deleteFile(cacheFile.path())) {
+            if (cacheFile.lastUsedEpochMillis() < retentionCutoffEpochMillis && deleteFile(cacheFile.path())) {
                 expiredFilesDeleted++;
                 continue;
             }
@@ -362,7 +363,7 @@ public final class SkinCache {
 
         int capacityFilesDeleted = 0;
         if (retainedBytes > maximumBytes) {
-            retainedFiles.sort(Comparator.comparingLong(CacheFile::lastModifiedMillis));
+            retainedFiles.sort(Comparator.comparingLong(CacheFile::lastUsedEpochMillis));
             for (CacheFile cacheFile : retainedFiles) {
                 if (retainedBytes <= maximumBytes) {
                     break;
@@ -404,24 +405,24 @@ public final class SkinCache {
     }
 
     private void refreshLastUsed(Path filePath, long expectedEpoch) {
-        long now = System.currentTimeMillis();
+        long nowEpochMillis = System.currentTimeMillis();
         synchronized (this.memoryLock) {
             if (expectedEpoch != this.memoryEpoch) return;
-            Long refreshedAt = this.refreshedAccessTimes.get(filePath);
-            if (refreshedAt != null && now - refreshedAt < LAST_ACCESS_REFRESH_MILLIS) return;
+            Long refreshedAtEpochMillis = this.refreshedAccessTimes.get(filePath);
+            if (refreshedAtEpochMillis != null && nowEpochMillis - refreshedAtEpochMillis < LAST_ACCESS_REFRESH_MILLIS) return;
         }
         touchFile(filePath, expectedEpoch);
     }
 
     private void touchFile(Path filePath, long expectedEpoch) {
-        long now = System.currentTimeMillis();
+        long nowEpochMillis = System.currentTimeMillis();
         try {
             FileTime lastModified = Files.getLastModifiedTime(filePath);
-            if (now - lastModified.toMillis() >= LAST_ACCESS_REFRESH_MILLIS) {
-                Files.setLastModifiedTime(filePath, FileTime.fromMillis(now));
+            if (nowEpochMillis - lastModified.toMillis() >= LAST_ACCESS_REFRESH_MILLIS) {
+                Files.setLastModifiedTime(filePath, FileTime.fromMillis(nowEpochMillis));
             }
             synchronized (this.memoryLock) {
-                if (expectedEpoch == this.memoryEpoch) this.refreshedAccessTimes.put(filePath, now);
+                if (expectedEpoch == this.memoryEpoch) this.refreshedAccessTimes.put(filePath, nowEpochMillis);
             }
         } catch (IOException ignored) {
         }
@@ -431,8 +432,8 @@ public final class SkinCache {
         int deleted = 0;
         Path pendingDirectory = this.skinDirPath.resolve("pending");
         for (Path filePath : listJsonFiles(pendingDirectory)) {
-            Long submittedAt = readLongFromFile(filePath, "submitted_at");
-            if ((submittedAt == null || nowEpochMillis - submittedAt > PENDING_JOB_MAX_AGE_MILLIS)
+            Long submittedAtEpochMillis = readLongFromFile(filePath, "submitted_at");
+            if ((submittedAtEpochMillis == null || nowEpochMillis - submittedAtEpochMillis > PENDING_JOB_MAX_AGE_MILLIS)
                 && deleteFile(filePath)) {
                 deleted++;
             }
@@ -440,8 +441,8 @@ public final class SkinCache {
 
         Path failureDirectory = this.skinDirPath.resolve("failures");
         for (Path filePath : listJsonFiles(failureDirectory)) {
-            Long retryAfter = readLongFromFile(filePath, "retry_after");
-            if ((retryAfter == null || retryAfter <= nowEpochMillis) && deleteFile(filePath)) {
+            Long retryAfterEpochMillis = readLongFromFile(filePath, "retry_after");
+            if ((retryAfterEpochMillis == null || retryAfterEpochMillis <= nowEpochMillis) && deleteFile(filePath)) {
                 deleted++;
             }
         }
@@ -468,15 +469,15 @@ public final class SkinCache {
 
     private void addCacheFile(List<CacheFile> result, Path filePath) {
         try {
-            long lastUsed = Files.getLastModifiedTime(filePath).toMillis();
+            long lastUsedEpochMillis = Files.getLastModifiedTime(filePath).toMillis();
             synchronized (this.memoryLock) {
-                Long refreshedAt = this.refreshedAccessTimes.get(filePath);
-                if (refreshedAt != null) lastUsed = Math.max(lastUsed, refreshedAt);
+                Long refreshedAtEpochMillis = this.refreshedAccessTimes.get(filePath);
+                if (refreshedAtEpochMillis != null) lastUsedEpochMillis = Math.max(lastUsedEpochMillis, refreshedAtEpochMillis);
             }
             result.add(new CacheFile(
                 filePath,
                 Files.size(filePath),
-                lastUsed
+                lastUsedEpochMillis
             ));
         } catch (IOException exception) {
             EmoteMod.LOGGER.warn("Failed to inspect skin cache file: {}", filePath, exception);
@@ -602,12 +603,30 @@ public final class SkinCache {
         return this.skinDirPath.resolve(directoryName).resolve(contentHash + ".json");
     }
 
+    private static boolean isContentHash(String contentHash) {
+        return contentHash != null && CONTENT_HASH_PATTERN.matcher(contentHash).matches();
+    }
+
+    private static Path resolveDefaultSkinDirPath() {
+        return FabricLoader.getInstance().getConfigDir().resolve(EmoteMod.MOD_ID).resolve("skin");
+    }
+
     public record PendingJob(String jobId, long submittedAtEpochMillis) {
         public PendingJob {
             Objects.requireNonNull(jobId, "jobId");
         }
     }
 
+    public record CleanupResult(
+        int expiredFilesDeleted,
+        int capacityFilesDeleted,
+        int transientFilesDeleted,
+        long retainedBytes
+    ) {
+        public int totalFilesDeleted() {
+            return this.expiredFilesDeleted + this.capacityFilesDeleted + this.transientFilesDeleted;
+        }
+    }
 
     private static final class BoundedCache<K, V> {
         private final int maximumSize;
@@ -647,25 +666,6 @@ public final class SkinCache {
         }
     }
 
-    public record CleanupResult(
-        int expiredFilesDeleted,
-        int capacityFilesDeleted,
-        int transientFilesDeleted,
-        long retainedBytes
-    ) {
-        public int totalFilesDeleted() {
-            return this.expiredFilesDeleted + this.capacityFilesDeleted + this.transientFilesDeleted;
-        }
-    }
-
-    private record CacheFile(Path path, long sizeBytes, long lastModifiedMillis) {
-    }
-
-    private static boolean isContentHash(String contentHash) {
-        return contentHash != null && CONTENT_HASH_PATTERN.matcher(contentHash).matches();
-    }
-
-    private static Path resolveDefaultSkinDirPath() {
-        return FabricLoader.getInstance().getConfigDir().resolve(EmoteMod.MOD_ID).resolve("skin");
+    private record CacheFile(Path path, long sizeBytes, long lastUsedEpochMillis) {
     }
 }

@@ -56,7 +56,9 @@ export function combineConversionDocuments(documents: readonly ImportedConversio
     }
     for (const candidate of Object.values(document.skinCandidates)) {
       const nodeId = prefixId(candidate.nodeId);
-      skinCandidates[attachmentTargetId(nodeId, candidate.attachmentId)] = { ...candidate, nodeId, groupId: prefixId(candidate.groupId), sceneId: prefixId(candidate.sceneId) };
+      skinCandidates[attachmentTargetId(nodeId, candidate.attachmentId)] = {
+        ...candidate, nodeId, groupId: prefixId(candidate.groupId), sceneId: prefixId(candidate.sceneId),
+      };
     }
     animations.push(...animationEntries(document).map((animation) => {
       const separator = animation.id.indexOf(":");
@@ -79,7 +81,9 @@ function uniqueAnimationId(namespace: string, sourceId: string, usedIds: Set<str
   let id = sourceId;
   let suffix = 2;
   while (usedIds.has(`${sanitizeNamespace(namespace)}:${sanitizeResourcePath(id)}`)
-    || id !== sourceId && reservedIds.has(`${sanitizeNamespace(namespace)}:${sanitizeResourcePath(id)}`)) id = `${sourceId}_${suffix++}`;
+    || id !== sourceId && reservedIds.has(`${sanitizeNamespace(namespace)}:${sanitizeResourcePath(id)}`)) {
+    id = `${sourceId}_${suffix++}`;
+  }
   usedIds.add(`${sanitizeNamespace(namespace)}:${sanitizeResourcePath(id)}`);
   return id;
 }

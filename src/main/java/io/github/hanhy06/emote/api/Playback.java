@@ -10,12 +10,19 @@ import org.jspecify.annotations.Nullable;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * A live session handle; use it on the server thread while the server is running.
+ * A successful play request starts as PENDING and becomes RUNNING after its first frame is applied.
+ * Use {@link #snapshot()} to retain playback data without retaining a live view.
+ */
 public interface Playback {
     UUID getSessionId();
     Identifier getEmoteId();
     EmoteInfo getEmote();
     PlaybackState getState();
+    /** Returns whether the session is pending or running; closing sessions are already inactive. */
     boolean isActive();
+    /** Empty until closing begins; the reason remains available after the session closes. */
     Optional<PlaybackStopReason> getStopReason();
 
     /**
@@ -56,11 +63,18 @@ public interface Playback {
     ServerLevel getWorld();
     PlaybackPlacement getPlacement();
     Vec3 getRootPosition();
+    /** Returns the primary actor, named {@code actor}; actorless playback returns empty. */
     Optional<Entity> getActor();
+    /** Returns a bound actor, or empty if the name is unknown or the entity has been removed. */
     Optional<Entity> getActor(String name);
-    /** Returns the node's transformed origin in world coordinates, including nodes without attachments. */
+    /**
+     * Returns the node's transformed origin in absolute world coordinates, including nodes without attachments.
+     * Empty before a pose is available or when the node is unknown.
+     */
     Optional<Vec3> getNodeWorldPosition(String nodeId);
+    /** Begins closing with the manual reason; returns whether this call stopped an active session. */
     boolean stop();
+    /** Begins closing with the supplied reason; callbacks and display cleanup run in deferred playback cleanup. */
     boolean stop(PlaybackStopReason reason);
 
     /**
@@ -90,6 +104,11 @@ public interface Playback {
      * @throws IllegalArgumentException if the step, repetition or clip position does not identify a valid destination
      */
     boolean seekStep(int stepIndex, int repeatIndex, int animationTick);
+    /**
+     * Queues a root placement change without restarting; returns false for an inactive session.
+     * Actor placement resumes following the actor and throws {@link IllegalArgumentException} if no actor placement exists.
+     */
     boolean setPlacement(PlaybackPlacement placement);
+    /** Captures the current state and pose position; the returned data does not advance with this session. */
     PlaybackInfo snapshot();
 }

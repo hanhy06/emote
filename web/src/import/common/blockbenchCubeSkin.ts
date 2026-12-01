@@ -57,23 +57,24 @@ export function isHiddenAccessoryBone(bone: BoneEntry): boolean {
   return false;
 }
 
-export function cubePlayerHeadMatrix(cube: BbCube, bone: BoneEntry, canonical: { from: readonly number[]; to: readonly number[] }): Matrix16 | undefined {
-  const from = canonical.from.map((value) => value / 16);
-  const to = canonical.to.map((value) => value / 16);
-  const size = to.map((value, axis) => value - from[axis]);
-  if (size.some((value) => value < 0)) return undefined;
+export function cubePlayerHeadMatrix(cube: BbCube, bone: BoneEntry, boneLocalBoundsPixels: { from: readonly number[]; to: readonly number[] }): Matrix16 | undefined {
+  const fromBlocks = boneLocalBoundsPixels.from.map((value) => value / 16);
+  const toBlocks = boneLocalBoundsPixels.to.map((value) => value / 16);
+  const sizeBlocks = toBlocks.map((value, axis) => value - fromBlocks[axis]);
+  if (sizeBlocks.some((value) => value < 0)) return undefined;
 
-  const center = from.map((value, axis) => (value + to[axis]) / 2);
-  const fit = new Matrix4()
-    .makeTranslation(center[0], center[1], center[2])
-    .scale(new Vector3(size[0] * 2, size[1] * 2, size[2] * 2))
+  const centerBlocks = fromBlocks.map((value, axis) => (value + toBlocks[axis]) / 2);
+  const headFittingMatrix = new Matrix4()
+    .makeTranslation(centerBlocks[0], centerBlocks[1], centerBlocks[2])
+    .scale(new Vector3(sizeBlocks[0] * 2, sizeBlocks[1] * 2, sizeBlocks[2] * 2))
     .multiply(new Matrix4().makeTranslation(0, 0.25, 0));
   const jointSide = parseSplitSkinCube(cube.uuid)?.jointSide;
   const part = jointSide ? inferSkinPart(bone) : undefined;
-  const conversion = jointSide && part ? humanoidJointFillMatrix(fit, part, jointSide) : fit;
-  return matrix4ToRowMajor(conversion, `Blockbench cube ${cube.name ?? cube.uuid} player head conversion`);
+  const skinFittingMatrix = jointSide && part ? humanoidJointFillMatrix(headFittingMatrix, part, jointSide) : headFittingMatrix;
+  return matrix4ToRowMajor(skinFittingMatrix, `Blockbench cube ${cube.name ?? cube.uuid} player head conversion`);
 }
 
+// PlayerSkinBaker renders both layers; discard only overlays matched to a standard base skin cube.
 function removeDuplicateSkinLayers(bone: BoneEntry): BbCube[] {
   const part = inferSkinPart(bone);
   if (!part) return bone.cubes;
@@ -305,11 +306,13 @@ function inferSkinAssignments(
 
   const skinSceneIds = resolveSkinScenes(bones, partsByBone);
   const skinAssignments = new Map<BbCube, ImportedSkinPart>();
-  for (const scene of new Set(skinSceneIds.values())) for (const part of ["head", "body", "left_arm", "right_arm", "left_leg", "right_leg"] as const) {
-    candidates
-      .filter((candidate) => candidate.part === part && skinSceneIds.get(candidate.bone.uuid) === scene)
-      .sort((first, second) => second.centerY - first.centerY || first.sourceOrder - second.sourceOrder)
-      .forEach((candidate, order) => skinAssignments.set(candidate.cube, { part, order: candidate.explicitOrder ?? order }));
+  for (const scene of new Set(skinSceneIds.values())) {
+    for (const part of ["head", "body", "left_arm", "right_arm", "left_leg", "right_leg"] as const) {
+      candidates
+        .filter((candidate) => candidate.part === part && skinSceneIds.get(candidate.bone.uuid) === scene)
+        .sort((first, second) => second.centerY - first.centerY || first.sourceOrder - second.sourceOrder)
+        .forEach((candidate, order) => skinAssignments.set(candidate.cube, { part, order: candidate.explicitOrder ?? order }));
+    }
   }
   return { skinAssignments, skinSceneIds };
 }

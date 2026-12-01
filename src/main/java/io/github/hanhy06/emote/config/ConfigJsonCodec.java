@@ -72,9 +72,9 @@ final class ConfigJsonCodec {
         String mineSkinApiKey = mineSkinApiKeyElement == null || mineSkinApiKeyElement.isJsonNull()
             ? defaultConfig.mineSkinApiKey()
             : mineSkinApiKeyElement.getAsString();
-        JsonElement countMarkerDisplays = object.get("count_marker_displays");
-        if (countMarkerDisplays != null && !countMarkerDisplays.isJsonNull()
-            && (!countMarkerDisplays.isJsonPrimitive() || !countMarkerDisplays.getAsJsonPrimitive().isBoolean())) {
+        JsonElement countMarkerDisplaysElement = object.get("count_marker_displays");
+        if (countMarkerDisplaysElement != null && !countMarkerDisplaysElement.isJsonNull()
+            && (!countMarkerDisplaysElement.isJsonPrimitive() || !countMarkerDisplaysElement.getAsJsonPrimitive().isBoolean())) {
             throw new IllegalArgumentException("count_marker_displays must be a boolean");
         }
         return new Config(
@@ -85,8 +85,8 @@ final class ConfigJsonCodec {
             readInt(object, "mineskin_cache_retention_days", defaultConfig.mineSkinCacheRetentionDays()),
             readInt(object, "mineskin_cache_max_mib", defaultConfig.mineSkinCacheMaxMiB()),
             readInt(object, "max_active_display_entities", defaultConfig.maxActiveDisplayEntities()),
-            countMarkerDisplays == null || countMarkerDisplays.isJsonNull()
-                ? defaultConfig.countMarkerDisplays() : countMarkerDisplays.getAsBoolean(),
+            countMarkerDisplaysElement == null || countMarkerDisplaysElement.isJsonNull()
+                ? defaultConfig.countMarkerDisplays() : countMarkerDisplaysElement.getAsBoolean(),
             object.has("default_skin") && !object.get("default_skin").isJsonNull()
                 ? object.get("default_skin").getAsString() : ""
         );
@@ -98,7 +98,8 @@ final class ConfigJsonCodec {
         }
 
         JsonElement schemaElement = object.get("schema_version");
-        if (schemaElement == null || !schemaElement.isJsonPrimitive() || !schemaElement.getAsJsonPrimitive().isNumber()) {
+        if (schemaElement == null || !schemaElement.isJsonPrimitive()
+            || !schemaElement.getAsJsonPrimitive().isNumber()) {
             return null;
         }
         try {
