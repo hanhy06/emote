@@ -57,14 +57,18 @@ export function createConversionDocument(project: ImportedProject, formatLabel: 
   const nodes: Record<string, NodeIR> = {};
   const skinCandidates: Record<string, SkinCandidate> = {};
   const suggestions: Record<string, ImportedSkinPart> = {};
-  const variants = new Map<string, string[]>();
-  const reservedIds = new Set(project.animations.flatMap((animation) => Object.keys(animation.ir.nodes)));
+  const nodeVariants = new Map<string, string[]>();
+  const reservedNodeIds = new Set(project.animations.flatMap((animation) => Object.keys(animation.ir.nodes)));
   const additionalMetadata = Object.fromEntries(Object.entries(project.suggestedMetadata).filter(([key]) => key !== "name" && key !== "description"));
   const namespace = project.suggestedNamespace ?? "emote";
   const entries = project.animations.map((animation): ConversionAnimation => {
     const ir = structuredClone(animation.ir);
     if (project.source !== "emote_json") ir.id = `${sanitizeNamespace(namespace)}:${sanitizeResourcePath(animation.id)}`;
-    if (project.source !== "emote_json") ir.metadata = animation.suggestedMetadata ?? { ...additionalMetadata, name: animation.name, description: `${animation.name} emote.` };
+    if (project.source !== "emote_json") {
+      ir.metadata = animation.suggestedMetadata ?? {
+        ...additionalMetadata, name: animation.name, description: `${animation.name} emote.`,
+      };
+    }
     ir.settings = {
       standalone: true,
       cooldown: "0t",
@@ -79,24 +83,24 @@ export function createConversionDocument(project: ImportedProject, formatLabel: 
       stop: ir.animation.events?.stop ?? [],
     };
     normalizeAnimationTimes(ir.animation, project.source !== "emote_json");
-    const ids = new Map<string, string>();
+    const documentNodeIds = new Map<string, string>();
     for (const sourceId of orderedNodeIds(ir.nodes)) {
       const sourceNode = ir.nodes[sourceId];
-      const importedId = typeof sourceNode.source?.editor_node_id === "string" ? sourceNode.source.editor_node_id : sourceId;
+      const importedNodeId = typeof sourceNode.source?.editor_node_id === "string" ? sourceNode.source.editor_node_id : sourceId;
       const node = structuredClone(sourceNode);
-      if (node.parent) node.parent = ids.get(node.parent)!;
+      if (node.parent) node.parent = documentNodeIds.get(node.parent)!;
       if (node.source && Object.hasOwn(node.source, "editor_node_id")) {
         delete node.source.editor_node_id;
-        node.source.node_id ??= project.nodeHints[importedId]?.sourceNodeId ?? importedId;
+        node.source.node_id ??= project.nodeHints[importedNodeId]?.sourceNodeId ?? importedNodeId;
       }
-      let id = variants.get(sourceId)?.find((candidate) => JSON.stringify(nodes[candidate]) === JSON.stringify(node));
+      let id = nodeVariants.get(sourceId)?.find((candidate) => JSON.stringify(nodes[candidate]) === JSON.stringify(node));
       if (!id) {
         id = sourceId;
         let suffix = 2;
-        while (nodes[id] || (id !== sourceId && reservedIds.has(id))) id = `${sourceId}_${suffix++}`;
+        while (nodes[id] || (id !== sourceId && reservedNodeIds.has(id))) id = `${sourceId}_${suffix++}`;
         nodes[id] = node;
-        variants.set(sourceId, [...(variants.get(sourceId) ?? []), id]);
-        for (const [attachmentId, candidate] of Object.entries(project.nodeHints[importedId]?.skinCandidates ?? {})) {
+        nodeVariants.set(sourceId, [...(nodeVariants.get(sourceId) ?? []), id]);
+        for (const [attachmentId, candidate] of Object.entries(project.nodeHints[importedNodeId]?.skinCandidates ?? {})) {
           if (node.attachments?.[attachmentId]?.type !== "item_display" && node.attachments?.[attachmentId]?.type !== "player_skin") continue;
           let operationId = "skin_conversion";
           let operationSuffix = 2;
@@ -114,12 +118,15 @@ export function createConversionDocument(project: ImportedProject, formatLabel: 
           }
         }
       }
-      ids.set(sourceId, id);
+      documentNodeIds.set(sourceId, id);
     }
     const { nodes: _nodes, animation: sourceClip, target_minecraft_version: _version, ...fields } = ir;
-    const clip = remapClip(sourceClip, (id) => ids.get(id) ?? id);
-    return { ...fields, type: "animation", clip, nodeIds: [...ids.values()], sourceName: animation.name, sourcePlayback: sourceClip.playback, playbackMode: "source",
-      sourceReferenceId: animation.sourceReferenceId };
+    const clip = remapClip(sourceClip, (id) => documentNodeIds.get(id) ?? id);
+    return {
+      ...fields, type: "animation", clip, nodeIds: [...documentNodeIds.values()],
+      sourceName: animation.name, sourcePlayback: sourceClip.playback, playbackMode: "source",
+      sourceReferenceId: animation.sourceReferenceId,
+    };
   });
   let document: ConversionDocument = {
     origin: { source: project.source, sourceName: project.sourceName, formatLabel, metadata: project.suggestedMetadata, namespace },
@@ -128,10 +135,13 @@ export function createConversionDocument(project: ImportedProject, formatLabel: 
     nodes, skinCandidates, entries,
     diagnostics: project.diagnostics, resources: project.resources,
   };
-  for (const scene of new Set(Object.values(skinCandidates).map((candidate) => candidate.sceneId))) for (const part of [...new Set(Object.values(suggestions).map((suggestion) => suggestion.part))]) {
-    const groups = new Map(Object.entries(suggestions).filter(([id, suggestion]) => suggestion.part === part && skinCandidates[id].sceneId === scene)
-      .map(([id, suggestion]) => [skinCandidates[id].groupId, suggestion.order]));
-    document = applySkinGroups(document, part, groups, scene);
+  for (const scene of new Set(Object.values(skinCandidates).map((candidate) => candidate.sceneId))) {
+    for (const part of [...new Set(Object.values(suggestions).map((suggestion) => suggestion.part))]) {
+      const groups = new Map(Object.entries(suggestions)
+        .filter(([id, suggestion]) => suggestion.part === part && skinCandidates[id].sceneId === scene)
+        .map(([id, suggestion]) => [skinCandidates[id].groupId, suggestion.order]));
+      document = applySkinGroups(document, part, groups, scene);
+    }
   }
   return document;
 }
