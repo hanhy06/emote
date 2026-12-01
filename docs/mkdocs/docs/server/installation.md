@@ -9,6 +9,7 @@ The first server startup creates this structure:
 config/emote/
 ├── config.json
 ├── emotes.json
+├── geyser.json
 ├── emote/
 └── resource-pack/
 ```
