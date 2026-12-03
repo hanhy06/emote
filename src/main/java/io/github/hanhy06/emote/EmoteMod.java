@@ -100,7 +100,7 @@ public class EmoteMod implements ModInitializer {
         ResourcePackService resources = new ResourcePackService(configManager);
         ReloadService reload = new ReloadService(configManager, catalog, new EmoteDirectoryLoader(), engine, wheelSync, resources);
 
-        UserCommand userCommand = new UserCommand(playback, new EmoteMenu(configManager, catalog, queries, playback), queries, play);
+        UserCommand userCommand = new UserCommand(playback, new EmoteMenu(configManager, catalog, queries, playback), queries, play, skins);
         AdminCommand adminCommand = new AdminCommand(catalog, playback, engine, reload, configManager, skins);
         AccountCommand accountCommand = new AccountCommand(accounts);
         CommandRegistrationCallback.EVENT.register((dispatcher, ignoredRegistryAccess, ignoredEnvironment) -> {
