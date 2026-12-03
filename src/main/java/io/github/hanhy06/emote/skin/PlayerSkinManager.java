@@ -1,5 +1,6 @@
 package io.github.hanhy06.emote.skin;
 
+import com.mojang.authlib.services.ProfileResult;
 import io.github.hanhy06.emote.EmoteMod;
 import io.github.hanhy06.emote.config.Config;
 import io.github.hanhy06.emote.config.ConfigListener;
@@ -29,6 +30,7 @@ public class PlayerSkinManager implements ConfigListener {
     private final List<Runnable> defaultReadyListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<UUID>> readyListeners = new CopyOnWriteArrayList<>();
     private final Map<UUID, PlayerSkinSource.Key> connectedSkins = new HashMap<>();
+    private final Map<UUID, CompletableFuture<PlayerSkinSource>> offlineSkinLookups = new HashMap<>();
     private Set<PlayerSkinRegion> modelRegions = Set.of();
     private List<PreparedAnimation> animations = List.of();
     private Set<Path> filePaths = Set.of();
@@ -161,7 +163,16 @@ public class PlayerSkinManager implements ConfigListener {
     }
 
     public Preparation preparePlayerSkins(ServerPlayer player, List<PreparedAnimation> animations) {
-        return prepareSkinSource(animations.stream().allMatch(animation -> animation.skinBindings().isEmpty()) ? null : resolvePlayerSkinSource(player), animations, false);
+        if (animations.stream().allMatch(animation -> animation.skinBindings().isEmpty())) {
+            return prepareSkins(null, animations, false);
+        }
+        PlayerSkinSource source = resolveProfileSkinSource(player);
+        if (source != null) return prepareSkinSource(source, animations, false);
+
+        CompletableFuture<PlayerSkinSource> lookup = offlineSkinLookup(player);
+        if (lookup == null) return prepareSkinSource(null, animations, false);
+        boolean resolving = !lookup.isDone();
+        return prepareSkinSource(resolving ? null : lookup.getNow(null), animations, resolving);
     }
 
     public Preparation prepareSkinSource(PlayerSkinSource source, List<PreparedAnimation> animations, boolean resolving) {
@@ -218,8 +229,17 @@ public class PlayerSkinManager implements ConfigListener {
     }
 
     public void checkPlayerSkin(ServerPlayer player) {
-        PlayerSkinSource source = resolvePlayerSkinSource(player);
-        if (source == null || this.modelRegions.isEmpty()) return;
+        if (this.modelRegions.isEmpty()) return;
+        PlayerSkinSource source = resolveProfileSkinSource(player);
+        if (source == null) {
+            offlineSkinLookup(player);
+        } else {
+            warmPlayerSkin(source);
+        }
+    }
+
+    private void warmPlayerSkin(PlayerSkinSource source) {
+        if (this.modelRegions.isEmpty()) return;
         PlayerSkinSource.Key identity = new PlayerSkinSource.Key(source.textureHash(), source.slimModel());
         PlayerSkinSource.Key previous = this.connectedSkins.put(source.playerUuid(), identity);
         if (identity.equals(previous)) return;
@@ -231,6 +251,7 @@ public class PlayerSkinManager implements ConfigListener {
 
     public void removePlayer(UUID playerUuid) {
         this.connectedSkins.remove(playerUuid);
+        this.offlineSkinLookups.remove(playerUuid);
     }
 
     public void addReadyListener(Consumer<UUID> readyListener) {
@@ -248,6 +269,7 @@ public class PlayerSkinManager implements ConfigListener {
         this.pendingDefaults = List.of();
         this.namedSources.clear();
         this.connectedSkins.clear();
+        this.offlineSkinLookups.clear();
         this.bakeCoordinator.cancelPendingBakes();
     }
 
@@ -279,7 +301,40 @@ public class PlayerSkinManager implements ConfigListener {
         });
     }
 
-    private PlayerSkinSource resolvePlayerSkinSource(ServerPlayer player) {
+    private CompletableFuture<PlayerSkinSource> offlineSkinLookup(ServerPlayer player) {
+        MinecraftServer server = EmoteMod.SERVER;
+        if (server.usesAuthentication()) return null;
+        UUID playerUuid = player.getUUID();
+        CompletableFuture<PlayerSkinSource> existing = this.offlineSkinLookups.get(playerUuid);
+        if (existing != null) return existing;
+
+        String name = player.getGameProfile().name();
+        var services = server.services();
+        var sessionService = services.sessionService();
+        // The server's name cache can already contain the UUID assigned at offline login.
+        CompletableFuture<PlayerSkinSource> lookup = CompletableFuture.supplyAsync(() -> services.profileRepository()
+            .findProfileByName(name)
+            .map(account -> sessionService.fetchProfile(account.id(), true))
+            .map(ProfileResult::profile)
+            .map(profile -> PlayerSkinSource.fromProfile(profile, sessionService, playerUuid))
+            .orElse(null), Util.nonCriticalIoPool()).orTimeout(15, TimeUnit.SECONDS)
+            .exceptionally(exception -> {
+                EmoteMod.LOGGER.debug("Could not resolve Mojang skin for offline player {}", name, exception);
+                return null;
+            });
+        this.offlineSkinLookups.put(playerUuid, lookup);
+        lookup.thenAccept(source -> {
+            if (source == null) return;
+            server.execute(() -> {
+                if (this.offlineSkinLookups.get(playerUuid) != lookup) return;
+                warmPlayerSkin(source);
+                this.readyListeners.forEach(listener -> listener.accept(playerUuid));
+            });
+        });
+        return lookup;
+    }
+
+    private PlayerSkinSource resolveProfileSkinSource(ServerPlayer player) {
         try {
             return PlayerSkinSource.fromProfile(player.getGameProfile(), EmoteMod.SERVER.services().sessionService());
         } catch (RuntimeException exception) {
