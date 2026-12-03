@@ -10,6 +10,8 @@ import io.github.hanhy06.emote.content.loader.EmoteDirectoryLoader;
 import io.github.hanhy06.emote.skin.model.PlayerSkinPreparation;
 import io.github.hanhy06.emote.skin.model.PlayerSkinRegion;
 import io.github.hanhy06.emote.skin.model.PlayerSkinSource;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -30,7 +32,7 @@ public class PlayerSkinManager implements ConfigListener {
     private final List<Runnable> defaultReadyListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<UUID>> readyListeners = new CopyOnWriteArrayList<>();
     private final Map<UUID, PlayerSkinSource.Key> connectedSkins = new HashMap<>();
-    private final Map<UUID, CompletableFuture<PlayerSkinSource>> offlineSkinLookups = new HashMap<>();
+    private final Map<UUID, OfflineSkinLookup> offlineSkinLookups = new HashMap<>();
     private Set<PlayerSkinRegion> modelRegions = Set.of();
     private List<PreparedAnimation> animations = List.of();
     private Set<Path> filePaths = Set.of();
@@ -169,10 +171,9 @@ public class PlayerSkinManager implements ConfigListener {
         PlayerSkinSource source = resolveProfileSkinSource(player);
         if (source != null) return prepareSkinSource(source, animations, false);
 
-        CompletableFuture<PlayerSkinSource> lookup = offlineSkinLookup(player);
+        OfflineSkinLookup lookup = offlineSkinLookup(player);
         if (lookup == null) return prepareSkinSource(null, animations, false);
-        boolean resolving = !lookup.isDone();
-        return prepareSkinSource(resolving ? null : lookup.getNow(null), animations, resolving);
+        return prepareSkinSource(lookup.accepted ? lookup.source : null, animations, lookup.resolving);
     }
 
     public Preparation prepareSkinSource(PlayerSkinSource source, List<PreparedAnimation> animations, boolean resolving) {
@@ -238,6 +239,19 @@ public class PlayerSkinManager implements ConfigListener {
         }
     }
 
+    public boolean answerOfflineSkinPrompt(ServerPlayer player, boolean accept) {
+        OfflineSkinLookup lookup = this.offlineSkinLookups.get(player.getUUID());
+        if (lookup == null || lookup.source == null || lookup.accepted) return false;
+        if (accept) {
+            lookup.accepted = true;
+            warmPlayerSkin(lookup.source);
+            this.readyListeners.forEach(listener -> listener.accept(player.getUUID()));
+        } else {
+            lookup.source = null;
+        }
+        return true;
+    }
+
     private void warmPlayerSkin(PlayerSkinSource source) {
         if (this.modelRegions.isEmpty()) return;
         PlayerSkinSource.Key identity = new PlayerSkinSource.Key(source.textureHash(), source.slimModel());
@@ -301,36 +315,42 @@ public class PlayerSkinManager implements ConfigListener {
         });
     }
 
-    private CompletableFuture<PlayerSkinSource> offlineSkinLookup(ServerPlayer player) {
+    private OfflineSkinLookup offlineSkinLookup(ServerPlayer player) {
         MinecraftServer server = EmoteMod.SERVER;
         if (server.usesAuthentication()) return null;
         UUID playerUuid = player.getUUID();
-        CompletableFuture<PlayerSkinSource> existing = this.offlineSkinLookups.get(playerUuid);
+        OfflineSkinLookup existing = this.offlineSkinLookups.get(playerUuid);
         if (existing != null) return existing;
 
+        OfflineSkinLookup lookup = new OfflineSkinLookup();
+        this.offlineSkinLookups.put(playerUuid, lookup);
         String name = player.getGameProfile().name();
         var services = server.services();
         var sessionService = services.sessionService();
         // The server's name cache can already contain the UUID assigned at offline login.
-        CompletableFuture<PlayerSkinSource> lookup = CompletableFuture.supplyAsync(() -> services.profileRepository()
+        CompletableFuture.supplyAsync(() -> services.profileRepository()
             .findProfileByName(name)
             .map(account -> sessionService.fetchProfile(account.id(), true))
             .map(ProfileResult::profile)
             .map(profile -> PlayerSkinSource.fromProfile(profile, sessionService, playerUuid))
             .orElse(null), Util.nonCriticalIoPool()).orTimeout(15, TimeUnit.SECONDS)
-            .exceptionally(exception -> {
-                EmoteMod.LOGGER.debug("Could not resolve Mojang skin for offline player {}", name, exception);
-                return null;
-            });
-        this.offlineSkinLookups.put(playerUuid, lookup);
-        lookup.thenAccept(source -> {
-            if (source == null) return;
-            server.execute(() -> {
+            .whenComplete((source, exception) -> server.execute(() -> {
                 if (this.offlineSkinLookups.get(playerUuid) != lookup) return;
-                warmPlayerSkin(source);
-                this.readyListeners.forEach(listener -> listener.accept(playerUuid));
-            });
-        });
+                lookup.resolving = false;
+                if (exception != null) {
+                    EmoteMod.LOGGER.debug("Could not resolve Mojang skin for offline player {}", name, exception);
+                    return;
+                }
+                ServerPlayer connected = server.getPlayerList().getPlayer(playerUuid);
+                if (source == null || connected == null) return;
+                lookup.source = source;
+                connected.sendSystemMessage(Component.literal("[Emote] A Mojang account with your username has a skin. Use it for emotes this session? ")
+                    .append(Component.literal("[Use Skin]").withStyle(style -> style.withColor(ChatFormatting.GREEN)
+                        .withClickEvent(new ClickEvent.RunCommand("/emote skin accept"))))
+                    .append(" ")
+                    .append(Component.literal("[Keep Default]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
+                        .withClickEvent(new ClickEvent.RunCommand("/emote skin decline")))));
+            }));
         return lookup;
     }
 
@@ -341,6 +361,12 @@ public class PlayerSkinManager implements ConfigListener {
             EmoteMod.LOGGER.warn("Could not resolve player skin; using any prepared default skin", exception);
             return null;
         }
+    }
+
+    private static final class OfflineSkinLookup {
+        private PlayerSkinSource source;
+        private boolean resolving = true;
+        private boolean accepted;
     }
 
     public record Preparation(Map<String, Map<PlayerSkinRegion, String>> textures, State state, int progressPercent) {
