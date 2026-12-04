@@ -4,7 +4,7 @@
 
 **Emote requires a skin baking provider to generate new skin textures.** If you use MineSkin, an API key is required. Without a working provider, skin-dependent emotes can only use textures that are already cached.
 
-- [MineSkin](installation.md#mineskin) explains how to get an API key and add it to your server configuration.
+- Create an API key on [MineSkin](https://account.mineskin.org/keys/). Set `mineskin_api_key` in `config/emote/config.json` and run `/emote reload`.
 - [Custom Provider](custom-provider.md) explains how to register a Minecraft account dedicated to baking skins.
 
 ## An emote is missing from the list
