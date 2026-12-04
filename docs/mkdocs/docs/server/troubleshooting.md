@@ -1,12 +1,5 @@
 # Troubleshooting
 
-## Skin baking requires a provider
-
-**Emote requires a skin baking provider to generate new skin textures.** If you use MineSkin, an API key is required. Without a working provider, skin-dependent emotes can only use textures that are already cached.
-
-- Create an API key on [MineSkin](https://account.mineskin.org/keys/). Set `mineskin_api_key` in `config/emote/config.json` and run `/emote reload`.
-- [Custom Provider](custom-provider.md) explains how to register a Minecraft account dedicated to baking skins.
-
 ## An emote is missing from the list
 
 Run `/emote reload` and check its output and the server log for file loading errors or duplicate IDs. If the file loaded, check the `disabled` list in `config/emote/emotes.json`, the player's permissions, and the Animation's `settings.standalone` setting. [Access Control](access-control.md)
@@ -20,7 +13,7 @@ Find the message you saw in chat in the table below.
 | `Preparing your skin… N%` | Emote is preparing your skin. Wait a moment, then try playing the emote again. |
 | `No complete player or default skin is available.` | Neither the player skin nor the emote's default skin has all the parts the emote needs. Try playing the same emote with a regular Minecraft account that has a skin. Offline mode and development accounts such as `Player123` may give the server a profile without skin data. |
 | `Your skin could not be prepared.` | Emote failed to bake the player skin. If the emote has a prepared default skin, it can play with that skin. Look for `Skin bake failed` in the server log. |
-| `[Emote] Skin baking requires a MineSkin API key or a bake account.` | Click **Troubleshooting** in the warning to open the [provider setup instructions](#skin-baking-requires-a-provider). |
+| `[Emote] Skin baking requires a MineSkin API key or a bake account.` | **A provider is required to bake new skin textures.** Add a key from [MineSkin](https://account.mineskin.org/keys/) to `mineskin_api_key` in `config/emote/config.json` and run `/emote reload`, or follow [Custom Provider](custom-provider.md) to register a bake account. Without a provider, skin-dependent emotes can only use cached textures. |
 
 If playback fails for only one emote, start by checking `skin.default` in that emote's JSON file. To set a server-wide default skin, set `default_skin` in `config/emote/config.json` to the name of a Minecraft player who has a skin, then run `/emote reload`. The default skin must have all the textures the emote needs. [Server configuration](installation.md) · [Default skin](../developers/animation.md#skin)
 
