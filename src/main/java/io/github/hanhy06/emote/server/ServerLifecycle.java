@@ -17,14 +17,18 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 
+import java.net.URI;
 import java.util.function.BooleanSupplier;
 
 public class ServerLifecycle {
+    private static final URI TROUBLESHOOTING_URL = URI.create("https://docs.hanhy06.kr/emote/server/troubleshooting/");
+
     private final PlayerSkinManager playerSkinManager;
     private final PlaybackCooldownService cooldowns;
     private final EmoteCatalog emoteCatalog;
@@ -94,9 +98,11 @@ public class ServerLifecycle {
                 this.resources.notifyPlayer(handler.player);
                 if (this.missingSkinUploadProvider.getAsBoolean()) {
                     handler.player.sendSystemMessage(Component.literal(
-                        "[Emote] No bake accounts or MineSkin API key configured; only cached skin textures are available"
+                        "[Emote] Skin baking requires a MineSkin API key or a bake account. "
                     )
-                        .withStyle(ChatFormatting.RED));
+                        .withStyle(ChatFormatting.RED)
+                        .append(Component.literal("[Troubleshooting]")
+                            .withStyle(style -> style.withUnderlined(true).withClickEvent(new ClickEvent.OpenUrl(TROUBLESHOOTING_URL)))));
                 }
             }
         );
