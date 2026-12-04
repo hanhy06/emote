@@ -33,6 +33,16 @@ File names are only for organization. The mod identifies emotes by `id` and reje
 
 ---
 
+## Skin baking setup
+
+**Set up a skin baking provider before playing emotes that need new skin textures.** Use [MineSkin](#mineskin) or follow the [Custom Provider guide](custom-provider.md) to register a bake account.
+
+### MineSkin
+
+1. Create an API key on the [MineSkin API Keys page](https://account.mineskin.org/keys).
+2. Set `mineskin_api_key` in `config/emote/config.json`.
+3. Run `/emote reload` to apply the configuration.
+
 ## `config.json`
 
 ```json
@@ -52,7 +62,7 @@ File names are only for organization. The mod identifies emotes by `id` and reje
 | Field                            | Behavior                                                                                                                            |
 |----------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|
 | `menu_page_size`                 | Number of emotes shown on each `/emote` menu page. Minimum: `1`.                                                                    |
-| `mineskin_api_key`               | Used to generate player-skin textures when no bake accounts are registered. Cached textures remain usable without a key or account. |
+| `mineskin_api_key`               | Required when using [MineSkin](#mineskin) to generate player-skin textures.                                                          |
 | `mineskin_poll_interval_seconds` | Interval for checking MineSkin job status. Range: `1`–`60` seconds.                                                                 |
 | `mineskin_cache_retention_days`  | Skin-cache retention period. Range: `1`–`3650` days.                                                                                |
 | `mineskin_cache_max_mib`         | Maximum skin-cache size in MiB.                                                                                                     |
