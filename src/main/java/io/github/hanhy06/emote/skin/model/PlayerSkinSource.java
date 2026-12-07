@@ -77,12 +77,16 @@ public record PlayerSkinSource(
     }
 
     public static @Nullable PlayerSkinSource fromProfile(GameProfile profile, MinecraftSessionService sessionService) {
+        return fromProfile(profile, sessionService, profile.id());
+    }
+
+    public static @Nullable PlayerSkinSource fromProfile(GameProfile profile, MinecraftSessionService sessionService, UUID playerUuid) {
         Property packedTextures = sessionService.getPackedTextures(profile);
         if (packedTextures == null) return null;
         MinecraftProfileTextures textures = sessionService.unpackTextures(packedTextures);
         MinecraftProfileTexture skinTexture = textures.skin();
         if (skinTexture == null) return null;
-        return new PlayerSkinSource(profile.id(), skinTexture.getHash(), skinTexture.getUrl(),
+        return new PlayerSkinSource(playerUuid, skinTexture.getHash(), skinTexture.getUrl(),
             "slim".equalsIgnoreCase(skinTexture.getMetadata("model")));
     }
 

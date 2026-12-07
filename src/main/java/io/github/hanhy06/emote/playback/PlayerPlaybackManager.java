@@ -168,7 +168,7 @@ public final class PlayerPlaybackManager {
         if (session == null || player == null) return;
         var preparation = this.skins.preparePlayerSkin(player, session.playback().emote());
         if (preparation.ready()) session.scene().setSkins(preparation.textures());
-        else this.engine.stop(session, PlaybackStopReason.ERROR);
+        else if (!preparation.preparing()) this.engine.stop(session, PlaybackStopReason.ERROR);
     }
 
     private static void hidePlayer(ServerPlayer player, PlayerPlaybackState playerState) {
