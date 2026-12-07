@@ -51,24 +51,18 @@ public class ConfigManager {
             return null;
         }
 
-        JsonObject configJson = readJsonFile(CONFIG_FILE_NAME);
-        JsonObject accessConfigJson = readJsonFile(ACCESS_CONFIG_FILE_NAME);
-        Config loadedConfig = parseConfig(configJson);
-        AccessConfig loadedAccessConfig = parseAccessConfig(accessConfigJson);
-        GeyserConfig loadedGeyserConfig;
+        String fileName = CONFIG_FILE_NAME;
         try {
-            JsonObject geyserJson = readJsonFile(GEYSER_CONFIG_FILE_NAME);
-            if (geyserJson == null) return null;
-            loadedGeyserConfig = GeyserConfig.read(geyserJson);
-        } catch (RuntimeException exception) {
-            EmoteMod.LOGGER.warn("Geyser config contains invalid field values; keeping the current config: {}", exception.getMessage());
+            Config loadedConfig = ConfigJsonCodec.readConfig(readJsonFile(fileName));
+            fileName = ACCESS_CONFIG_FILE_NAME;
+            AccessConfig loadedAccessConfig = ConfigJsonCodec.readAccessConfig(readJsonFile(fileName));
+            fileName = GEYSER_CONFIG_FILE_NAME;
+            GeyserConfig loadedGeyserConfig = GeyserConfig.read(readJsonFile(fileName));
+            return new PreparedConfig(loadedConfig, loadedAccessConfig, loadedGeyserConfig);
+        } catch (IOException | RuntimeException exception) {
+            EmoteMod.LOGGER.warn("Failed to load {}; keeping the current config: {}", fileName, exception.getMessage());
             return null;
         }
-        if (loadedConfig == null || loadedAccessConfig == null) {
-            return null;
-        }
-
-        return new PreparedConfig(loadedConfig, loadedAccessConfig, loadedGeyserConfig);
     }
 
     public void apply(PreparedConfig preparedConfig) {
@@ -148,34 +142,6 @@ public class ConfigManager {
         Files.createDirectories(getResourcePackDirectory());
     }
 
-    private Config parseConfig(@Nullable JsonObject configJson) {
-        Config loadedConfig;
-        try {
-            loadedConfig = ConfigJsonCodec.readConfig(configJson);
-        } catch (RuntimeException exception) {
-            EmoteMod.LOGGER.warn("Main config contains invalid field values; keeping the current config: {}", exception.getMessage());
-            return null;
-        }
-        if (loadedConfig == null) {
-            EmoteMod.LOGGER.warn("Main config is empty or invalid; keeping the current config");
-        }
-        return loadedConfig;
-    }
-
-    private AccessConfig parseAccessConfig(@Nullable JsonObject accessConfigJson) {
-        AccessConfig loadedAccessConfig;
-        try {
-            loadedAccessConfig = ConfigJsonCodec.readAccessConfig(accessConfigJson);
-        } catch (RuntimeException exception) {
-            EmoteMod.LOGGER.warn("Emote access config contains invalid field values; keeping the current config: {}", exception.getMessage());
-            return null;
-        }
-        if (loadedAccessConfig == null) {
-            EmoteMod.LOGGER.warn("Emote access config is empty or invalid; keeping the current config");
-        }
-        return loadedAccessConfig;
-    }
-
     public void addListener(ConfigListener listener) {
         this.listeners.add(listener);
     }
@@ -222,17 +188,10 @@ public class ConfigManager {
         }
     }
 
-    private JsonObject readJsonFile(String fileName) {
-        Path filePath = this.configDirPath.resolve(fileName);
-        try {
-            return JsonFileStore.readObject(filePath);
-        } catch (IOException exception) {
-            EmoteMod.LOGGER.warn("Failed to read {}", fileName, exception);
-            return null;
-        } catch (RuntimeException exception) {
-            EmoteMod.LOGGER.warn("Failed to parse {}: {}", fileName, exception.getMessage());
-            return null;
-        }
+    private JsonObject readJsonFile(String fileName) throws IOException {
+        JsonObject object = JsonFileStore.readObject(this.configDirPath.resolve(fileName));
+        if (object == null) throw new IllegalArgumentException("JSON root must be an object");
+        return object;
     }
 
     private boolean writeIfAbsent(String fileName, JsonObject json) {
