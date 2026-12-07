@@ -8,6 +8,7 @@ import io.github.hanhy06.emote.api.PlaySource;
 import io.github.hanhy06.emote.application.EmotePlayService;
 import io.github.hanhy06.emote.application.EmoteQueryService;
 import io.github.hanhy06.emote.playback.PlayerPlaybackManager;
+import io.github.hanhy06.emote.skin.PlayerSkinManager;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.IdentifierArgument;
@@ -15,6 +16,7 @@ import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.commands.suggestions.SuggestionContext;
 import net.minecraft.commands.suggestions.SuggestionProviders;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -25,17 +27,20 @@ public final class UserCommand {
     private final EmoteMenu menu;
     private final EmoteQueryService emoteQueryService;
     private final EmotePlayService playService;
+    private final PlayerSkinManager skins;
 
     public UserCommand(
         PlayerPlaybackManager playerPlaybackManager,
         EmoteMenu menu,
         EmoteQueryService emoteQueryService,
-        EmotePlayService playService
+        EmotePlayService playService,
+        PlayerSkinManager skins
     ) {
         this.playerPlaybackManager = playerPlaybackManager;
         this.menu = menu;
         this.emoteQueryService = emoteQueryService;
         this.playService = playService;
+        this.skins = skins;
     }
 
     public LiteralArgumentBuilder<CommandSourceStack> createRoot() {
@@ -49,7 +54,10 @@ public final class UserCommand {
                 )))
             .then(createSearchCommand())
             .then(createPlayCommand())
-            .then(createStopCommand());
+            .then(createStopCommand())
+            .then(Commands.literal("skin")
+                .then(Commands.literal("accept").executes(context -> answerSkinPrompt(context.getSource(), true)))
+                .then(Commands.literal("decline").executes(context -> answerSkinPrompt(context.getSource(), false))));
     }
 
     private LiteralArgumentBuilder<CommandSourceStack> createSearchCommand() {
@@ -122,6 +130,18 @@ public final class UserCommand {
     private int stop(CommandSourceStack source) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
         return this.playerPlaybackManager.stop(player) == null ? 0 : 1;
+    }
+
+    private int answerSkinPrompt(CommandSourceStack source, boolean accept) throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        if (!this.skins.answerOfflineSkinPrompt(player, accept)) {
+            source.sendFailure(Component.literal("There is no Mojang skin prompt awaiting your choice."));
+            return 0;
+        }
+        player.sendSystemMessage(Component.literal(accept
+            ? "[Emote] The Mojang skin will be used when it is ready."
+            : "[Emote] Emotes will use the default skin this session."));
+        return 1;
     }
 
 }
