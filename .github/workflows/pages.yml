@@ -53,15 +53,7 @@ jobs:
 
       - name: Build converters
         shell: bash
-        env:
-          PAGES_CONVERTER_REF: ${{ vars.PAGES_CONVERTER_REF }}
         run: |
-          mapfile -t tags < <(git tag --sort=refname --sort=-creatordate --list '[0-9]*' 'v[0-9]*')
-          if (( ${#tags[@]} < 2 )); then
-            echo '::error::Two version tags are required to build the public and legacy converters.'
-            exit 1
-          fi
-
           site_dir="$GITHUB_WORKSPACE/docs/mkdocs/site"
           build_converter() {
             local ref="$1" path="$2"
@@ -75,14 +67,8 @@ jobs:
             )
           }
 
-          public_ref="${PAGES_CONVERTER_REF:-refs/tags/${tags[0]}}"
-          if [[ "$public_ref" == refs/heads/* ]]; then
-            public_ref="refs/remotes/origin/${public_ref#refs/heads/}"
-          elif ! git rev-parse --verify --end-of-options "$public_ref^{commit}" >/dev/null 2>&1; then
-            public_ref="refs/remotes/origin/$public_ref"
-          fi
-          build_converter "$public_ref" converter
-          build_converter "refs/tags/${tags[1]}" legacy/converter
+          build_converter refs/tags/3.1.0 converter
+          build_converter refs/tags/3.0.0 legacy/converter
           build_converter refs/remotes/origin/dev dev/converter
 
       - name: Configure GitHub Pages
