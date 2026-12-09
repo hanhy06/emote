@@ -111,6 +111,17 @@ public class WheelShortcutSettings {
     }
 
     void sortSlots(List<String> slotIds, boolean groupByTag) {
+        if (!groupByTag) {
+            for (int pageEnd = slotIds.size(); pageEnd > 0;) {
+                int pageStart = (pageEnd - 1) / WheelGeometry.SLOT_COUNT * WheelGeometry.SLOT_COUNT;
+                List<String> page = slotIds.subList(pageStart, pageEnd);
+                if (page.stream().allMatch(id -> emote(id) == null)) {
+                    page.clear();
+                }
+                pageEnd = pageStart;
+            }
+        }
+
         List<EmoteSummary> selectedEmotes = new ArrayList<>();
         for (String id : slotIds) {
             EmoteSummary emote = emote(id);
