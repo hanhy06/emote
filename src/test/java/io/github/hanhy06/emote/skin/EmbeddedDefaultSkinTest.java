@@ -14,6 +14,7 @@ import io.github.hanhy06.emote.skin.account.*;
 import io.github.hanhy06.emote.skin.mineskin.MineSkinClient;
 import io.github.hanhy06.emote.skin.mineskin.MineSkinProvider;
 import io.github.hanhy06.emote.skin.model.PlayerSkinPart;
+import io.github.hanhy06.emote.skin.model.PlayerSkinPreparation;
 import io.github.hanhy06.emote.skin.model.PlayerSkinRegion;
 import io.github.hanhy06.emote.skin.model.PlayerSkinSource;
 import io.github.hanhy06.emote.skin.model.SkinOverride;
@@ -296,6 +297,56 @@ class EmbeddedDefaultSkinTest {
             assertSame(replacement, second.model().skin().defaultSource());
             assertEquals(Map.of(first.id(), dressed, second.id(), own), manager.prepareSkinSource(null, List.of(first, second), false).textures());
         } finally { coordinator.cancelPendingBakes(); }
+    }
+
+    @Test
+    void exposesPendingDefaultWithoutReloadingAndRetainsThePreparedFallback() throws Exception {
+        Path path = this.directory.resolve("first.json");
+        Files.writeString(path, animationJson("test:first").toString());
+        var first = PreparedAnimation.prepare(new AnimationJsonParser().parse(path), registries);
+        var second = animation("test:second", png(0xff123456));
+        var replacement = PlayerSkinSource.fromPng(png(0xff998877));
+        var cache = new SkinCache(this.directory.resolve("cache"));
+        var previous = Map.of(HEAD, "previous-head", BODY, "previous-body");
+        assertTrue(cache.save(second.model().skin().defaultSource().textureHash(), false, previous, cache.epoch()));
+        var coordinator = coordinator(cache);
+        var manager = new PlayerSkinManager(coordinator);
+        coordinator.setListener(new SkinBakeCoordinator.Listener() {});
+        var source = PlayerSkinManager.class.getDeclaredField("configuredDefault");
+        source.setAccessible(true);
+        source.set(manager, replacement);
+        var pending = PlayerSkinManager.class.getDeclaredField("pendingDefaults");
+        pending.setAccessible(true);
+        var publish = PlayerSkinManager.class.getDeclaredMethod("publishDefault");
+        publish.setAccessible(true);
+        synchronized (cache) {
+            try {
+                assertEquals(PlayerSkinPreparation.State.UNAVAILABLE, manager.prepareNamedSkin("", first).state());
+                pending.set(manager, List.of(first, second));
+                assertEquals(false, publish.invoke(manager));
+                var preparation = manager.prepareNamedSkin("", first);
+                assertTrue(preparation.preparing());
+                assertEquals(0, preparation.progressPercent());
+                assertTrue(preparation.textures().isEmpty());
+                assertNull(first.model().skin().defaultSource());
+                assertEquals(previous, manager.prepareNamedSkin("", second).textures().get(second.id()));
+
+                assertTrue(cache.save(replacement.textureHash(), false, Map.of(HEAD, "new-head"), cache.epoch()));
+                preparation = manager.prepareNamedSkin("", first);
+                assertEquals(PlayerSkinPreparation.State.UNAVAILABLE, preparation.state());
+                assertEquals(50, preparation.progressPercent());
+                assertTrue(preparation.textures().isEmpty());
+
+                var completed = Map.of(HEAD, "new-head", BODY, "new-body");
+                assertTrue(cache.save(replacement.textureHash(), false, completed, cache.epoch()));
+                assertEquals(true, publish.invoke(manager));
+                preparation = manager.prepareNamedSkin("", first);
+                assertTrue(preparation.ready());
+                assertEquals(completed, preparation.textures().get(first.id()));
+                assertSame(replacement, first.model().skin().defaultSource());
+                assertSame(replacement, second.model().skin().defaultSource());
+            } finally { coordinator.cancelPendingBakes(); }
+        }
     }
 
     private PreparedAnimation animation(String id, byte[] png) throws Exception {
