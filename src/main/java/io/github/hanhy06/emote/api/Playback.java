@@ -124,6 +124,22 @@ public interface Playback {
     boolean setDisplay(String nodeId, String attachmentId, ItemStack item);
     /** Replaces a text display's component, resolving it in the display's world. */
     boolean setDisplay(String nodeId, String attachmentId, Component text);
+
+    /** Updates the block attachment named {@code display}. */
+    default boolean setDisplay(String nodeId, BlockState state) {
+        return setDisplay(nodeId, "display", state);
+    }
+
+    /** Updates the item attachment named {@code display}. */
+    default boolean setDisplay(String nodeId, ItemStack item) {
+        return setDisplay(nodeId, "display", item);
+    }
+
+    /** Updates the text attachment named {@code display}. */
+    default boolean setDisplay(String nodeId, Component text) {
+        return setDisplay(nodeId, "display", text);
+    }
+
     /** Captures the current state and pose position; the returned data does not advance with this session. */
     PlaybackInfo snapshot();
 }
