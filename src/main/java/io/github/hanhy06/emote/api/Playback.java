@@ -1,9 +1,12 @@
 package io.github.hanhy06.emote.api;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -109,6 +112,18 @@ public interface Playback {
      * Actor placement resumes following the actor and throws {@link IllegalArgumentException} if no actor placement exists.
      */
     boolean setPlacement(PlaybackPlacement placement);
+    /**
+     * Replaces the content of an existing block display in this session. Hidden displays stay hidden.
+     * Later animation NBT can overwrite the change. All setDisplay overloads follow the same rules.
+     *
+     * @return false if the session is inactive
+     * @throws IllegalArgumentException if the target is missing or has the wrong display type
+     */
+    boolean setDisplay(String nodeId, String attachmentId, BlockState state);
+    /** Replaces an item display's stack while preserving its display context. */
+    boolean setDisplay(String nodeId, String attachmentId, ItemStack item);
+    /** Replaces a text display's component, resolving it in the display's world. */
+    boolean setDisplay(String nodeId, String attachmentId, Component text);
     /** Captures the current state and pose position; the returned data does not advance with this session. */
     PlaybackInfo snapshot();
 }
