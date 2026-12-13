@@ -253,7 +253,7 @@ public class WheelShortcutScreen extends Screen {
     private void sortShortcuts(boolean groupByTag) {
         this.shortcuts.sortSlots(this.slotIds, groupByTag);
         if (!groupByTag) {
-            this.pageIndex = Math.min(this.pageIndex, Math.max(0, Math.ceilDiv(this.slotIds.size(), WheelGeometry.SLOT_COUNT) - 1));
+            this.pageIndex = Math.clamp(this.pageIndex, 0, Math.max(0, Math.ceilDiv(this.slotIds.size(), WheelGeometry.SLOT_COUNT) - 1));
         }
         refreshPage();
     }
