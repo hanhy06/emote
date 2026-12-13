@@ -3,6 +3,7 @@ package io.github.hanhy06.emote;
 import io.github.hanhy06.emote.api.EmoteApi;
 import io.github.hanhy06.emote.api.Registration;
 import io.github.hanhy06.emote.examples.ChristmasExample;
+import io.github.hanhy06.emote.examples.ChristmasTreeExample;
 import io.github.hanhy06.emote.examples.DigInExample;
 import io.github.hanhy06.emote.examples.EntityFollowExample;
 import io.github.hanhy06.emote.examples.GrandMagicExample;
@@ -24,6 +25,7 @@ public final class ExampleCallbacks {
     public static final Identifier TRUMPET_CAN_CAN_CALLBACK_ID = Identifier.parse("emote:trumpet_can_can_callback");
     public static final Identifier HUG_CALLBACK_ID = Identifier.parse("emote:hug_callback");
     public static final Identifier CHRISTMAS_CALLBACK_ID = Identifier.parse("emote:christmas_callback");
+    public static final Identifier CHRISTMAS_TREE_CALLBACK_ID = Identifier.parse("emote:christmas_tree_callback");
     public static final Identifier DIG_IN_CALLBACK_ID = Identifier.parse("emote:dig_in_callback");
     public static final Identifier GRAND_MAGIC_CALLBACK_ID = Identifier.parse("emote:grand_magic_callback");
 
@@ -41,6 +43,7 @@ public final class ExampleCallbacks {
             api.registerCallbacks(TRUMPET_CAN_CAN_CALLBACK_ID, new TrumpetExample()),
             api.registerCallbacks(HUG_CALLBACK_ID, this.hug),
             api.registerCallbacks(CHRISTMAS_CALLBACK_ID, new ChristmasExample(api)),
+            api.registerCallbacks(CHRISTMAS_TREE_CALLBACK_ID, new ChristmasTreeExample()),
             api.registerCallbacks(DIG_IN_CALLBACK_ID, new DigInExample()),
             api.registerCallbacks(GRAND_MAGIC_CALLBACK_ID, new GrandMagicExample())
         );
