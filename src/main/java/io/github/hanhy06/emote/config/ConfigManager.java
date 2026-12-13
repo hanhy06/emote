@@ -196,11 +196,7 @@ public class ConfigManager {
 
     private boolean writeIfAbsent(String fileName, JsonObject json) {
         Path filePath = this.configDirPath.resolve(fileName);
-        if (Files.exists(filePath)) {
-            return true;
-        }
-
-        return writeJsonFile(fileName, json);
+        return Files.exists(filePath) || writeJsonFile(fileName, json);
     }
 
     private boolean writeJsonFile(String fileName, JsonObject json) {
