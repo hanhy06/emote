@@ -80,15 +80,13 @@ public final class VirtualDisplaySender {
                 if (hasContextualMetadata(subPacket)) return true;
             }
         }
-        if (packet instanceof ClientboundSetEntityDataPacket metadata) {
-            return metadata.packedItems().stream().anyMatch(value -> {
+        return packet instanceof ClientboundSetEntityDataPacket metadata
+            && metadata.packedItems().stream().anyMatch(value -> {
                 var serializer = value.serializer();
                 return serializer == EntityDataSerializers.ITEM_STACK || serializer == EntityDataSerializers.BLOCK_STATE
                     || serializer == EntityDataSerializers.OPTIONAL_BLOCK_STATE || serializer == EntityDataSerializers.COMPONENT
                     || serializer == EntityDataSerializers.OPTIONAL_COMPONENT;
             });
-        }
-        return false;
     }
 
     byte @Nullable [] frame(DisplayPacket packet, int compressionThreshold) {

@@ -123,7 +123,7 @@ export function removeTinyStaticNodes(ir: AnimationIR): void {
   for (const id of nodeIds) {
     if (ir.nodes[id].parent && removable.has(ir.nodes[id].parent!)) removable.add(id);
   }
-  if (!removable.size || removable.size === nodeIds.length) return;
+  if (!removable.size) return;
   ir.nodes = Object.fromEntries(Object.entries(ir.nodes).filter(([id]) => !removable.has(id)));
   ir.animation.tracks = ir.animation.tracks.filter((track) => !removable.has(track.target.node));
 }

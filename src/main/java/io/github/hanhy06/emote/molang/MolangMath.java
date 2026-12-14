@@ -95,7 +95,7 @@ public final class MolangMath extends MutableObjectBinding {
         if (!Double.isFinite(count) || count <= 0.0D) {
             return 0;
         }
-        return (int) Math.min(Math.ceil(count), Integer.MAX_VALUE);
+        return (int) Math.ceil(count);
     }
 
     private static double random(double low, double high) {
@@ -123,7 +123,7 @@ public final class MolangMath extends MutableObjectBinding {
         }
         if (last == Long.MAX_VALUE) {
             double offset = Math.floor(ThreadLocalRandom.current().nextDouble() * ((double) last - first + 1.0D));
-            return Math.min((double) last, first + offset);
+            return Math.min(last, first + offset);
         }
         return ThreadLocalRandom.current().nextLong(first, last + 1L);
     }
