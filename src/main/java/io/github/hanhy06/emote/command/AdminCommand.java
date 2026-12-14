@@ -21,9 +21,17 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.IdentifierArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.Marker;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.Level;
 
 import java.util.List;
 import java.util.Locale;
@@ -59,6 +67,7 @@ public final class AdminCommand {
         root.then(createInfoCommand())
             .then(createListCommand())
             .then(createReloadCommand())
+            .then(createMannequinCommand())
             .then(createStopPlayerCommand())
             .then(this.stressTestCommand.createCommand())
             .then(createEnableCommand())
@@ -166,6 +175,43 @@ public final class AdminCommand {
                     IdentifierArgument.getId(context, "id").toString(),
                     false
                 )));
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> createMannequinCommand() {
+        return Commands.literal("mannequin")
+            .requires(PermissionService.CAN_MANAGE)
+            .then(Commands.argument("id", IdentifierArgument.id())
+                .suggests((_, builder) -> SharedSuggestionProvider.suggestResource(
+                    this.emoteCatalog.emotes().stream().filter(PreparedEmote::standalone)
+                        .map(emote -> Identifier.parse(emote.id())), builder
+                ))
+                .executes(this::summonMannequin));
+    }
+
+    private int summonMannequin(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        String id = IdentifierArgument.getId(context, "id").toString();
+        PreparedEmote emote = this.emoteCatalog.find(id);
+        if (emote == null || !emote.standalone()) {
+            source.sendFailure(Component.literal("Unknown or non-standalone emote: " + id));
+            return 0;
+        }
+        var position = source.getPosition();
+        if (!Level.isInSpawnableBounds(BlockPos.containing(position))) {
+            source.sendFailure(Component.literal("Invalid mannequin position."));
+            return 0;
+        }
+        Marker marker = new Marker(EntityTypes.MARKER, source.getLevel());
+        marker.snapTo(position, source.getRotation().y, 0);
+        CompoundTag data = new CompoundTag();
+        data.putString("emote", id);
+        marker.setComponent(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        if (!source.getLevel().addFreshEntity(marker)) {
+            source.sendFailure(Component.literal("Failed to summon mannequin."));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.literal("Summoned mannequin for " + id + "."), true);
+        return 1;
     }
 
     private int reload(CommandSourceStack source) {

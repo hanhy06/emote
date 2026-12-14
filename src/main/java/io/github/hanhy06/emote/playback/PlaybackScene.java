@@ -37,6 +37,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
@@ -247,11 +248,44 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
         }
     }
 
+    private AttachmentInstance requireDisplay(String nodeId, String attachmentId, Class<? extends Display> type) {
+        NodeInstance node = this.nodes.get(nodeId);
+        AttachmentInstance attachment = node == null ? null : node.attachments().get(attachmentId);
+        if (attachment == null || !type.isInstance(attachment.entity())) {
+            throw new IllegalArgumentException("Expected " + type.getSimpleName() + " at " + nodeId + "/" + attachmentId);
+        }
+        return attachment;
+    }
+
+    void setDisplay(String nodeId, String attachmentId, BlockState state) {
+        AttachmentInstance attachment = requireDisplay(nodeId, attachmentId, Display.BlockDisplay.class);
+        attachment.setDisplayContent(new DisplayData.Block(state));
+        if (attachment.displayed) applyDisplayContent(attachment, true);
+    }
+
+    void setDisplay(String nodeId, String attachmentId, ItemStack item) {
+        AttachmentInstance attachment = requireDisplay(nodeId, attachmentId, Display.ItemDisplay.class);
+        var context = ((DisplayData.Item) attachment.displayContent()).displayContext();
+        attachment.setDisplayContent(new DisplayData.Item(item, context));
+        if (attachment.displayed) applyDisplayContent(attachment, true);
+    }
+
+    void setDisplay(String nodeId, String attachmentId, Component text) {
+        AttachmentInstance attachment = requireDisplay(nodeId, attachmentId, Display.TextDisplay.class);
+        Component resolved = resolveText((Display.TextDisplay) attachment.entity(), text);
+        attachment.setDisplayContent(new DisplayData.Text(resolved));
+        if (attachment.displayed) applyDisplayContent(attachment, true);
+    }
+
     private void setVisible(NodeInstance node, AttachmentInstance attachment, boolean visible, boolean loadedNbt) {
         if (attachment.isAnchor() || attachment.displayed == visible && !loadedNbt) return;
         if (visible && node.latestTransformation != null) {
             applyTransformation(attachment, node.latestTransformation, attachment.displayed ? attachment.appliedInterpolationDuration : 0, true);
         }
+        applyDisplayContent(attachment, visible);
+    }
+
+    private static void applyDisplayContent(AttachmentInstance attachment, boolean visible) {
         switch (attachment.displayContent()) {
             case DisplayData.Item(ItemStack itemStack, var _) ->
                 ((ItemDisplayAccessor) attachment.entity()).emote$setItemStack(visible ? itemStack : ItemStack.EMPTY);
