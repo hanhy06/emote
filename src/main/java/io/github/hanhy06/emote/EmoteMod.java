@@ -90,7 +90,7 @@ public class EmoteMod implements ModInitializer {
 
         EmoteApiImpl api = new EmoteApiImpl(catalog, play, playback, engine, skins, apiEvents, wheelSync::syncAll);
         engine.setStateListener(apiEvents);
-        ExampleCallbacks.registerAll(api);
+        ExampleCallbacks.registerAll(api, catalog);
 
         IdlePlaybackService idlePlayback = new IdlePlaybackService(play, playback, catalog);
         configManager.addAccessConfigListener(play);

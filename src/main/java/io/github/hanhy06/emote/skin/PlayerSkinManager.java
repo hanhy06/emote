@@ -209,6 +209,7 @@ public class PlayerSkinManager implements ConfigListener {
                 .map(SkinBinding::region)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
             PlayerSkinSource selectedSource = source == null ? animation.model().skin().defaultSource() : source;
+            if (selectedSource == null && this.pendingDefaults.contains(animation)) selectedSource = this.configuredDefault;
             PlayerSkinPreparation preparation;
             if (regions.isEmpty()) {
                 preparation = new PlayerSkinPreparation(Map.of(), State.READY, 100);

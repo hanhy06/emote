@@ -4,13 +4,16 @@ import io.github.hanhy06.emote.EmoteMod;
 import io.github.hanhy06.emote.api.*;
 import io.github.hanhy06.emote.api.animation.EmoteAnimation;
 import io.github.hanhy06.emote.content.PreparedAnimation;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
@@ -519,6 +522,24 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
         public boolean setPlacement(PlaybackPlacement placement) {
             requireServerThread();
             return PlaybackSession.this.setPlacement(Objects.requireNonNull(placement, "placement"));
+        }
+
+        public boolean setDisplay(String nodeId, String attachmentId, BlockState state) {
+            if (!isActive()) return false;
+            PlaybackSession.this.scene.setDisplay(nodeId, attachmentId, state);
+            return true;
+        }
+
+        public boolean setDisplay(String nodeId, String attachmentId, ItemStack item) {
+            if (!isActive()) return false;
+            PlaybackSession.this.scene.setDisplay(nodeId, attachmentId, item);
+            return true;
+        }
+
+        public boolean setDisplay(String nodeId, String attachmentId, Component text) {
+            if (!isActive()) return false;
+            PlaybackSession.this.scene.setDisplay(nodeId, attachmentId, text);
+            return true;
         }
 
         public PlaybackInfo snapshot() {

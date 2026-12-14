@@ -103,10 +103,8 @@ public record AccessConfig(List<String> disabled, List<PermissionEntry> permissi
             if (this == object) {
                 return true;
             }
-            if (!(object instanceof PermissionEntry other)) {
-                return false;
-            }
-            return this.permission.equals(other.permission)
+            return object instanceof PermissionEntry other
+                && this.permission.equals(other.permission)
                 && this.emotes.equals(other.emotes)
                 && this.cooldown.equals(other.cooldown)
                 && this.idle.equals(other.idle);

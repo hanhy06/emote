@@ -1,0 +1,41 @@
+{
+  "type": "sequence",
+  "schema_version": 5,
+  "target_minecraft_version": "26.1",
+  "id": "christmas:tree_260cm",
+  "metadata": {
+    "name": "Christmas Tree (2.6 m)",
+    "description": "Snow covers the branches while it snows at the tree. #christmas"
+  },
+  "settings": {
+    "cooldown": "0t",
+    "player": {
+      "hidden": true,
+      "stop_conditions": {
+        "movement_distance": 0.3,
+        "jump": true,
+        "submerge": true,
+        "ride": true,
+        "damage": true,
+        "attack": true,
+        "game_mode_change": true
+      }
+    }
+  },
+  "callbacks": [
+    {
+      "name": "emote:christmas_tree_callback"
+    }
+  ],
+  "steps": [
+    {
+      "emote": "emote:empty"
+    },
+    {
+      "emote": "christmas:tree_260cm_clear"
+    },
+    {
+      "emote": "christmas:tree_260cm_snow"
+    }
+  ]
+}
