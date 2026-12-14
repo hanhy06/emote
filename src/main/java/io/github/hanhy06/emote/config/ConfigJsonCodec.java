@@ -63,10 +63,6 @@ final class ConfigJsonCodec {
     }
 
     static Config readConfig(JsonObject object) {
-        if (object == null) {
-            return null;
-        }
-
         Config defaultConfig = Config.createDefault();
         JsonElement mineSkinApiKeyElement = object.get("mineskin_api_key");
         String mineSkinApiKey = mineSkinApiKeyElement == null || mineSkinApiKeyElement.isJsonNull()
@@ -93,81 +89,61 @@ final class ConfigJsonCodec {
     }
 
     static AccessConfig readAccessConfig(JsonObject object) {
-        if (object == null) {
-            return null;
-        }
-
         JsonElement schemaElement = object.get("schema_version");
         if (schemaElement == null || !schemaElement.isJsonPrimitive()
             || !schemaElement.getAsJsonPrimitive().isNumber()) {
-            return null;
+            throw new IllegalArgumentException("schema_version must be an integer");
         }
         try {
             if (schemaElement.getAsBigDecimal().intValueExact() != AccessConfig.CURRENT_SCHEMA_VERSION) {
-                return null;
+                throw new IllegalArgumentException("schema_version must equal " + AccessConfig.CURRENT_SCHEMA_VERSION);
             }
         } catch (ArithmeticException exception) {
-            return null;
+            throw new IllegalArgumentException("schema_version must be an integer", exception);
         }
 
         JsonElement disabledElement = object.get("disabled");
-        if (disabledElement != null && !disabledElement.isJsonNull() && !disabledElement.isJsonArray()) {
-            return null;
-        }
-
         List<String> disabled = disabledElement == null || disabledElement.isJsonNull()
             ? List.of()
-            : readRequiredStringList(disabledElement);
-        if (disabled == null) {
-            return null;
-        }
+            : readRequiredStringList(disabledElement, "disabled");
 
         JsonElement permissionsElement = object.get("permissions");
         if (permissionsElement != null && !permissionsElement.isJsonNull() && !permissionsElement.isJsonArray()) {
-            return null;
+            throw new IllegalArgumentException("permissions must be an array");
         }
         List<AccessConfig.PermissionEntry> permissions = new ArrayList<>();
         if (permissionsElement != null && !permissionsElement.isJsonNull()) {
-            for (JsonElement entryElement : permissionsElement.getAsJsonArray()) {
+            JsonArray entries = permissionsElement.getAsJsonArray();
+            for (int index = 0; index < entries.size(); index++) {
+                String path = "permissions[" + index + "]";
+                JsonElement entryElement = entries.get(index);
                 if (!entryElement.isJsonObject()) {
-                    return null;
+                    throw new IllegalArgumentException(path + " must be an object");
                 }
                 JsonObject entryJson = entryElement.getAsJsonObject();
-                String permissionName = readRequiredString(entryJson.get("permission"));
-                List<String> ids = readRequiredStringList(entryJson.get("emotes"));
-                if (permissionName == null || ids == null) {
-                    return null;
-                }
-                permissionName = permissionName.trim();
+                String permissionName = readRequiredString(entryJson.get("permission"), path + ".permission").trim();
+                List<String> ids = readRequiredStringList(entryJson.get("emotes"), path + ".emotes");
                 if (permissionName.isBlank()) {
-                    throw new IllegalArgumentException("permission must not be blank");
+                    throw new IllegalArgumentException(path + ".permission must not be blank");
                 }
                 int separator = permissionName.indexOf('.');
                 Identifier permission = separator > 0 && separator < permissionName.length() - 1
                     ? Identifier.tryBuild(permissionName.substring(0, separator), permissionName.substring(separator + 1))
                     : null;
                 if (permission == null) {
-                    throw new IllegalArgumentException("permission must use namespace.node format: " + permissionName);
+                    throw new IllegalArgumentException(path + ".permission must use namespace.node format: " + permissionName);
                 }
 
                 Optional<AccessConfig.CooldownModifier> cooldown = Optional.empty();
                 JsonElement cooldownElement = entryJson.get("cooldown");
                 if (cooldownElement != null && !cooldownElement.isJsonNull()) {
-                    AccessConfig.CooldownModifier parsedCooldown = readCooldownModifier(cooldownElement);
-                    if (parsedCooldown == null) {
-                        return null;
-                    }
-                    cooldown = Optional.of(parsedCooldown);
+                    cooldown = Optional.of(readCooldownModifier(cooldownElement, path + ".cooldown"));
                 }
 
                 Optional<AccessConfig.IdleSettings> idle = Optional.empty();
                 JsonElement idleElement = entryJson.get("idle");
                 if (idleElement != null && !idleElement.isJsonNull()) {
-                    AccessConfig.IdleSettings parsedIdle = readIdleSettings(idleElement);
-                    if (parsedIdle == null) {
-                        return null;
-                    }
-                    idle = Optional.of(parsedIdle);
+                    idle = Optional.of(readIdleSettings(idleElement, path + ".idle"));
                 }
                 permissions.add(new AccessConfig.PermissionEntry(permission, ids, cooldown, idle));
             }
@@ -180,107 +156,82 @@ final class ConfigJsonCodec {
         return element == null || element.isJsonNull() ? defaultValue : element.getAsInt();
     }
 
-    private static AccessConfig.CooldownModifier readCooldownModifier(JsonElement element) {
-        String value = normalizeRequiredValue(readRequiredString(element));
-        if (value == null) {
-            return null;
+    private static AccessConfig.CooldownModifier readCooldownModifier(JsonElement element, String path) {
+        String value = readRequiredString(element, path).trim();
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException(path + " must not be blank");
         }
-        try {
-            if (value.startsWith("x")) {
-                return AccessConfig.CooldownModifier.multiply(Double.parseDouble(value.substring(1)));
-            }
-            return AccessConfig.CooldownModifier.subtract(MinecraftTime.parse(value, 0));
-        } catch (IllegalArgumentException exception) {
-            return null;
+        if (value.startsWith("x")) {
+            return AccessConfig.CooldownModifier.multiply(Double.parseDouble(value.substring(1)));
         }
+        return AccessConfig.CooldownModifier.subtract(MinecraftTime.parse(value, 0));
     }
 
-    private static AccessConfig.IdleSettings readIdleSettings(JsonElement element) {
+    private static AccessConfig.IdleSettings readIdleSettings(JsonElement element, String path) {
         if (!element.isJsonObject()) {
-            return null;
+            throw new IllegalArgumentException(path + " must be an object");
         }
 
         JsonObject object = element.getAsJsonObject();
-        JsonElement delayElement = object.get("delay");
+        String delay = readRequiredString(object.get("delay"), path + ".delay");
         JsonElement emoteElement = object.get("emote");
-        if (delayElement == null || !delayElement.isJsonPrimitive()
-            || !delayElement.getAsJsonPrimitive().isString()
-            || emoteElement == null || !emoteElement.isJsonArray()) {
-            return null;
+        if (emoteElement == null || !emoteElement.isJsonArray()) {
+            throw new IllegalArgumentException(path + ".emote must be an array");
         }
 
-        List<AccessConfig.IdleSettings.Choice> choices = readIdleChoices(emoteElement.getAsJsonArray());
-        if (choices == null) {
-            return null;
-        }
-        int delayTicks;
-        try {
-            delayTicks = MinecraftTime.parse(delayElement.getAsString(), 1);
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
-        return new AccessConfig.IdleSettings(delayTicks, choices);
+        List<AccessConfig.IdleSettings.Choice> choices = readIdleChoices(emoteElement.getAsJsonArray(), path + ".emote");
+        return new AccessConfig.IdleSettings(MinecraftTime.parse(delay, 1), choices);
     }
 
-    private static List<AccessConfig.IdleSettings.Choice> readIdleChoices(JsonArray array) {
+    private static List<AccessConfig.IdleSettings.Choice> readIdleChoices(JsonArray array, String path) {
         if (array.isEmpty()) {
-            return null;
+            throw new IllegalArgumentException(path + " must not be empty");
         }
         boolean weighted = array.size() > 1
             && array.get(1).isJsonPrimitive()
             && array.get(1).getAsJsonPrimitive().isNumber();
         int stride = weighted ? 2 : 1;
         if (weighted && array.size() % 2 != 0) {
-            return null;
+            throw new IllegalArgumentException(path + " must contain complete id and chance pairs");
         }
 
         List<AccessConfig.IdleSettings.Choice> choices = new ArrayList<>();
         for (int index = 0; index < array.size(); index += stride) {
-            String id = readRequiredString(array.get(index));
-            if (id == null) {
-                return null;
-            }
-            int chance = 0;
-            if (weighted) {
-                chance = readChance(array.get(index + 1));
-                if (chance < 1) {
-                    return null;
-                }
-            }
+            String id = readRequiredString(array.get(index), path + "[" + index + "]");
+            int chance = weighted ? readChance(array.get(index + 1), path + "[" + (index + 1) + "]") : 0;
             choices.add(new AccessConfig.IdleSettings.Choice(id, chance));
         }
         return List.copyOf(choices);
     }
 
-    private static int readChance(JsonElement element) {
+    private static int readChance(JsonElement element, String path) {
         if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()) {
-            return -1;
+            throw new IllegalArgumentException(path + " must be a positive integer");
         }
         try {
-            return element.getAsBigDecimal().intValueExact();
+            int chance = element.getAsBigDecimal().intValueExact();
+            if (chance < 1) throw new IllegalArgumentException(path + " must be a positive integer");
+            return chance;
         } catch (ArithmeticException exception) {
-            return -1;
+            throw new IllegalArgumentException(path + " must be a positive integer", exception);
         }
     }
 
-    private static List<String> readRequiredStringList(JsonElement element) {
+    private static List<String> readRequiredStringList(JsonElement element, String path) {
         if (element == null || !element.isJsonArray()) {
-            return null;
+            throw new IllegalArgumentException(path + " must be an array");
         }
+        JsonArray array = element.getAsJsonArray();
         List<String> values = new ArrayList<>();
-        for (JsonElement valueElement : element.getAsJsonArray()) {
-            String value = readRequiredString(valueElement);
-            if (value == null) {
-                return null;
-            }
-            values.add(value);
+        for (int index = 0; index < array.size(); index++) {
+            values.add(readRequiredString(array.get(index), path + "[" + index + "]"));
         }
         return List.copyOf(values);
     }
 
-    private static String readRequiredString(JsonElement element) {
+    private static String readRequiredString(JsonElement element, String path) {
         if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
-            return null;
+            throw new IllegalArgumentException(path + " must be a string");
         }
         return element.getAsString();
     }
