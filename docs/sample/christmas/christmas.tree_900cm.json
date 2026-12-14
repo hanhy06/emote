@@ -5,7 +5,7 @@
   "id": "christmas:tree_900cm",
   "metadata": {
     "name": "Town Square Christmas Tree (9 m)",
-    "description": "Snow covers the branches while it snows at the tree. #christmas"
+    "description": "Snow builds up in three stages and melts gradually. #christmas"
   },
   "settings": {
     "cooldown": "0t",
@@ -35,7 +35,13 @@
       "emote": "christmas:tree_900cm_clear"
     },
     {
-      "emote": "christmas:tree_900cm_snow"
+      "emote": "christmas:tree_900cm_snow_light"
+    },
+    {
+      "emote": "christmas:tree_900cm_snow_medium"
+    },
+    {
+      "emote": "christmas:tree_900cm_snow_heavy"
     }
   ]
 }

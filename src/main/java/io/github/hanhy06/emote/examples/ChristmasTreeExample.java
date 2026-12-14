@@ -3,6 +3,7 @@ package io.github.hanhy06.emote.examples;
 import io.github.hanhy06.emote.api.EmoteCallbacks;
 import io.github.hanhy06.emote.api.PlaybackContext;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Marker;
@@ -19,62 +20,78 @@ import java.util.*;
 public final class ChristmasTreeExample implements EmoteCallbacks {
     private static final int CLEAR_STEP = 1;
     private static final int SNOW_STEP = 2;
+    private static final int HEAVY_SNOW_STEP = 4;
     private static final Identifier PLAZA_TREE = Identifier.parse("christmas:tree_900cm");
     private static final BlockState LIGHT = Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 11);
-    private final Map<LevelChunk, Map<BlockPos, Integer>> lights = new IdentityHashMap<>();
+    private static final BlockState PLAZA_LIGHT = Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, LightBlock.MAX_LEVEL);
+    private final Map<LevelChunk, Map<BlockPos, PlacedLight>> lights = new IdentityHashMap<>();
 
-    private record Placement(Map<LevelChunk, List<BlockPos>> byChunk) {}
+    private static final class PlacedLight {
+        final BlockState state;
+        int users;
+
+        PlacedLight(BlockState state) { this.state = state; }
+    }
+
+    private static final class TreeState {
+        final Map<LevelChunk, List<BlockPos>> byChunk = new IdentityHashMap<>();
+        boolean snowing;
+        long nextChange;
+    }
 
     public ChristmasTreeExample() {
         ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             var placed = lights.remove(chunk);
             if (placed == null) return;
             // The chunk is about to be saved. Going through the level could reload it.
-            for (BlockPos pos : placed.keySet()) {
-                if (chunk.getBlockState(pos) == LIGHT) chunk.setBlockState(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
-            }
+            placed.forEach((pos, light) -> {
+                if (chunk.getBlockState(pos) == light.state) chunk.setBlockState(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            });
         });
     }
 
     @Override
     public void onStart(PlaybackContext context) {
-        updateSnow(context);
+        var tree = new TreeState();
+        context.setUserState(tree);
+        updateSnow(context, tree);
         if (!(context.getActor().orElse(null) instanceof Marker)) return;
 
         var level = context.getWorld();
         var base = BlockPos.containing(context.getRootPosition());
         boolean plaza = PLAZA_TREE.equals(context.getScopeEmoteId());
-        var from = plaza ? base.offset(-1, 0, -1) : base;
-        var to = plaza ? base.offset(1, 6, 1) : base;
-        var placement = new Placement(new IdentityHashMap<>());
-        context.setUserState(placement);
+        var light = plaza ? PLAZA_LIGHT : LIGHT;
+        var from = plaza ? base.offset(-1, 2, -1) : base;
+        var to = plaza ? base.offset(1, 8, 1) : base;
         for (var cursor : BlockPos.betweenClosed(from, to)) {
             var pos = cursor.immutable();
             var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
             if (chunk == null) continue;
             var state = level.getBlockState(pos);
             if (state.is(Blocks.AIR)) {
-                if (!level.setBlock(pos, LIGHT, Block.UPDATE_CLIENTS)) continue;
-            } else if (state != LIGHT || !lights.getOrDefault(chunk, Map.of()).containsKey(pos)) {
+                if (!level.setBlock(pos, light, Block.UPDATE_CLIENTS)) continue;
+            } else if (state != light || !lights.getOrDefault(chunk, Map.of()).containsKey(pos)) {
                 continue;
             }
-            lights.computeIfAbsent(chunk, ignored -> new HashMap<>()).merge(pos, 1, Integer::sum);
-            placement.byChunk().computeIfAbsent(chunk, ignored -> new ArrayList<>()).add(pos);
+            lights.computeIfAbsent(chunk, ignored -> new HashMap<>()).computeIfAbsent(pos, ignored -> new PlacedLight(light)).users++;
+            tree.byChunk.computeIfAbsent(chunk, ignored -> new ArrayList<>()).add(pos);
         }
     }
 
     @Override
     public void onClose(PlaybackContext context) {
-        if (!(context.getUserState() instanceof Placement(var byChunk))) return;
+        if (!(context.getUserState() instanceof TreeState tree)) return;
         var level = context.getWorld();
-        byChunk.forEach((chunk, positions) -> {
+        tree.byChunk.forEach((chunk, positions) -> {
             var placed = lights.get(chunk);
             if (placed == null) return;
             var chunkPos = chunk.getPos();
             boolean loaded = level.getChunkSource().getChunkNow(chunkPos.x(), chunkPos.z()) == chunk;
             for (var pos : positions) {
-                if (placed.computeIfPresent(pos, (key, count) -> count > 1 ? count - 1 : null) != null) continue;
-                if (chunk.getBlockState(pos) != LIGHT) continue;
+                var light = placed.get(pos);
+                if (--light.users > 0) continue;
+                placed.remove(pos);
+                if (chunk.getBlockState(pos) != light.state) continue;
                 if (loaded) level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
                 else chunk.setBlockState(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
             }
@@ -84,12 +101,29 @@ public final class ChristmasTreeExample implements EmoteCallbacks {
 
     @Override
     public void onTick(PlaybackContext context) {
-        if (context.getScopeElapsedTicks() % 20 == 0) updateSnow(context);
+        if (context.getScopeElapsedTicks() % SharedConstants.TICKS_PER_SECOND == 0) updateSnow(context, (TreeState) context.getUserState());
     }
 
-    private static void updateSnow(PlaybackContext context) {
+    private static void updateSnow(PlaybackContext context, TreeState tree) {
         var pos = BlockPos.containing(context.getRootPosition());
-        int step = context.getWorld().precipitationAt(pos) == Biome.Precipitation.SNOW ? SNOW_STEP : CLEAR_STEP;
-        if (context.getCursor().stepIndex() != step) context.seekStep(step, 0, 0);
+        boolean snowing = context.getWorld().precipitationAt(pos) == Biome.Precipitation.SNOW;
+        int current = context.getCursor().stepIndex();
+        int step = snowing ? SNOW_STEP : CLEAR_STEP;
+        if (PLAZA_TREE.equals(context.getScopeEmoteId())) {
+            long now = context.getScopeElapsedTicks();
+            int interval = (snowing ? 3 : 5) * SharedConstants.TICKS_PER_MINUTE;
+            if (tree.snowing != snowing || current == 0) {
+                tree.snowing = snowing;
+                tree.nextChange = now + interval;
+            }
+            if (current >= SNOW_STEP) {
+                step = current;
+                if (now >= tree.nextChange) {
+                    step = snowing ? Math.min(current + 1, HEAVY_SNOW_STEP) : current - 1;
+                    tree.nextChange = now + interval;
+                }
+            }
+        }
+        if (current != step) context.seekStep(step, 0, 0);
     }
 }
