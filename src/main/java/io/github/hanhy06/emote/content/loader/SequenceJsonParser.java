@@ -33,9 +33,10 @@ public final class SequenceJsonParser {
             throw document.error("$.participants", "two-player matching is no longer supported");
         }
         JsonObject settingsObject = document.requireObject(root, "settings", "$");
+        boolean standalone = !settingsObject.has("standalone") || document.requireBoolean(settingsObject, "standalone", "$.settings");
         int cooldownTicks = document.requireTicks(settingsObject, "cooldown", "$.settings", 0);
         EmotePlayerBehavior playerBehavior = document.parsePlayerBehavior(document.requireObject(settingsObject, "player", "$.settings"));
-        EmoteSequence.Settings settings = new EmoteSequence.Settings(cooldownTicks, playerBehavior);
+        EmoteSequence.Settings settings = new EmoteSequence.Settings(standalone, cooldownTicks, playerBehavior);
 
         List<EmoteSequence.Step> steps = parseSteps(document.requireArray(root, "steps", "$"), document);
         try {

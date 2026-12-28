@@ -153,7 +153,7 @@ public final class PreparedSequence implements PreparedEmote {
     @Override public String id() { return this.model.id().toString(); }
     @Override public EmoteMetadata metadata() { return this.model.metadata(); }
     @Override public Path sourcePath() { return this.sourcePath; }
-    @Override public boolean standalone() { return true; }
+    @Override public boolean standalone() { return this.model.settings().standalone(); }
     @Override public EmotePlayerBehavior playerBehavior() { return this.model.settings().playerBehavior(); }
     @Override public @Nullable Integer durationTicks() { return this.durationTicks; }
     @Override public int cooldownTicks() { return this.model.settings().cooldownTicks(); }

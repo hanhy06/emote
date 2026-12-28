@@ -62,8 +62,12 @@ public record EmoteSequence(
         }
     }
 
-    /** Player behavior and cooldown measured in game ticks. */
-    public record Settings(int cooldownTicks, EmotePlayerBehavior playerBehavior) {
+    /** Direct playback, cooldown in game ticks and player behavior. */
+    public record Settings(boolean standalone, int cooldownTicks, EmotePlayerBehavior playerBehavior) {
+        public Settings(int cooldownTicks, EmotePlayerBehavior playerBehavior) {
+            this(true, cooldownTicks, playerBehavior);
+        }
+
         public Settings {
             if (cooldownTicks < 0) {
                 throw new IllegalArgumentException("cooldown must not be negative");
