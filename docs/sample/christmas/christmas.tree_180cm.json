@@ -8,7 +8,7 @@
     "description": "Snow covers the branches while it snows at the tree. #christmas"
   },
   "settings": {
-    "standalone": false,
+    "standalone": true,
     "cooldown": "0t",
     "player": {
       "hidden": true,

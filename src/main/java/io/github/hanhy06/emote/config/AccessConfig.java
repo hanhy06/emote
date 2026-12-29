@@ -17,7 +17,16 @@ public record AccessConfig(List<String> disabled, List<PermissionEntry> permissi
 
     public static AccessConfig createDefault() {
         return new AccessConfig(
-            List.of(),
+            List.of(
+                "christmas:candy_cane",
+                "christmas:gift_box",
+                "christmas:gift_pile",
+                "christmas:gingerbread_house",
+                "christmas:snowman",
+                "christmas:tree_180cm",
+                "christmas:tree_260cm",
+                "christmas:tree_900cm"
+            ),
             List.of(new PermissionEntry(
                 DEFAULT_PERMISSION,
                 List.of("*"),
