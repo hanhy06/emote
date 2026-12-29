@@ -1,0 +1,40 @@
+{
+  "type": "sequence",
+  "schema_version": 5,
+  "target_minecraft_version": "26.3",
+  "id": "emote:popcorn",
+  "metadata": {
+    "name": "Popcorn",
+    "description": "Enjoy the show and try to catch every last piece."
+  },
+  "settings": {
+    "cooldown": "0t",
+    "player": {
+      "hidden": true,
+      "stop_conditions": {
+        "movement_distance": 0.3,
+        "jump": true,
+        "submerge": true,
+        "ride": true,
+        "damage": true,
+        "attack": true,
+        "game_mode_change": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "emote": [
+        "emote:popcorn_eat1",
+        30,
+        "emote:popcorn_eat2",
+        30,
+        "emote:popcorn_catch",
+        30,
+        "emote:popcorn_miss",
+        10
+      ],
+      "repeat": 1000
+    }
+  ]
+}
