@@ -47,17 +47,17 @@ The emote menu and wheel editor can search by name, ID, description, or `#tags` 
 
 ### Administration
 
-| Command                                       | Description                                                                                                                                                                                   |
-|-----------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `/emote list`                                 | Lists loaded emotes with their IDs, durations, and availability.                                                                                                                              |
-| `/emote info`                                 | Shows current playback, display-entity capacity, skin-processing queue, and loaded-emote status.                                                                                              |
-| `/emote reload`                               | Reloads configuration and animations.                                                                                                                                                         |
-| `/emote enable/disable <id>`                  | Enables or disables an emote.                                                                                                                                                                 |
-| `/emote stop <player>`, `/emote stop @a`      | Stops selected players' emotes; use `@a` for all players.                                                                                                                                     |
-| `/emote stress-test <time> [load]`            | Measures server and emote processing performance with concurrent emotes (default 50 instances). `50` or `50i` requests 50 instances; `768d` requests up to 768 display entities.                |
-| `/emote account`                              | Lists registered bake accounts and the selected skin provider.                                                                                                                                |
-| `/emote account login`                        | Connects a Minecraft account using Microsoft device login.                                                                                                                                    |
-| `/emote account remove <account>`             | Removes a bake account by name or UUID.                                                                                                                                                       |
+| Command                                  | Description                                                                                                                                                                      |
+|------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `/emote list`                            | Lists loaded emotes with their IDs, durations, and availability.                                                                                                                 |
+| `/emote info`                            | Shows current playback, display-entity capacity, skin-processing queue, and loaded-emote status.                                                                                 |
+| `/emote reload`                          | Reloads configuration and animations.                                                                                                                                            |
+| `/emote enable/disable <id>`             | Enables or disables an emote.                                                                                                                                                    |
+| `/emote stop <player>`, `/emote stop @a` | Stops selected players' emotes; use `@a` for all players.                                                                                                                        |
+| `/emote stress-test <time> [load]`       | Measures server and emote processing performance with concurrent emotes (default 50 instances). `50` or `50i` requests 50 instances; `768d` requests up to 768 display entities. |
+| `/emote account`                         | Lists registered bake accounts and the selected skin provider.                                                                                                                   |
+| `/emote account login`                   | Connects a Minecraft account using Microsoft device login.                                                                                                                       |
+| `/emote account remove <account>`        | Removes a bake account by name or UUID.                                                                                                                                          |
 
 Administrative commands use the `emote.manage` permission and are granted to game master operators by default.
 
@@ -70,7 +70,7 @@ config/emote/
 ├── emote/
 └── resource-pack/
 ```
-The directory and configuration files are created automatically on first startup, with 30+ [sample emotes](https://github.com/hanhy06/emote/tree/HEAD/docs/sample) included under `emote/`.
+The directory and configuration files are created automatically on first startup, with 40+ [sample emotes](https://github.com/hanhy06/emote/tree/HEAD/docs/sample) included under `emote/`.
 
 Place JSON exported by the converter under `emote/`. Subdirectories are loaded as well, and emotes use the `id` in the JSON rather than the filename. Invalid files are skipped individually, while every file sharing a duplicate ID is rejected.
 
