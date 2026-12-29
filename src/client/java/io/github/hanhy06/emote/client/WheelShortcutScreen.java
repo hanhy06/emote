@@ -15,6 +15,7 @@ import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.NonNull;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 @Environment(EnvType.CLIENT)
@@ -199,9 +200,13 @@ public class WheelShortcutScreen extends Screen {
         this.dragged = new DraggedShortcut(id, -1);
     }
 
-    void refreshCatalog(int previousSlotCount) {
-        List<String> savedIds = this.shortcuts.slotIds();
-        this.slotIds.addAll(savedIds.subList(previousSlotCount, savedIds.size()));
+    void refreshCatalog(List<String> previousSlots, Collection<String> previousIds) {
+        if (this.slotIds.equals(previousSlots)) {
+            this.slotIds.clear();
+            this.slotIds.addAll(this.shortcuts.slotIds());
+        } else {
+            this.shortcuts.addNewEmotes(this.slotIds, previousIds);
+        }
         refreshLayout();
     }
 
@@ -252,9 +257,7 @@ public class WheelShortcutScreen extends Screen {
 
     private void sortShortcuts(boolean groupByTag) {
         this.shortcuts.sortSlots(this.slotIds, groupByTag);
-        if (!groupByTag) {
-            this.pageIndex = Math.clamp(this.pageIndex, 0, Math.max(0, Math.ceilDiv(this.slotIds.size(), WheelGeometry.SLOT_COUNT) - 1));
-        }
+        this.pageIndex = Math.clamp(this.pageIndex, 0, Math.max(0, Math.ceilDiv(this.slotIds.size(), WheelGeometry.SLOT_COUNT) - 1));
         refreshPage();
     }
 

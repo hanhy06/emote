@@ -1,6 +1,8 @@
 package io.github.hanhy06.emote.client;
 
 import com.google.gson.*;
+import com.ibm.icu.text.Collator;
+import com.ibm.icu.text.RuleBasedCollator;
 import io.github.hanhy06.emote.EmoteMod;
 import io.github.hanhy06.emote.application.EmoteSummary;
 import io.github.hanhy06.emote.config.JsonFileStore;
@@ -11,8 +13,15 @@ import java.nio.file.Path;
 import java.util.*;
 
 public class WheelShortcutSettings {
-    private static final int CURRENT_SCHEMA_VERSION = 1;
-    private static final Comparator<EmoteSummary> BY_NAME = Comparator.comparing(EmoteSummary::name).thenComparing(EmoteSummary::id);
+    private static final int CURRENT_SCHEMA_VERSION = 2;
+    private static final Comparator<EmoteSummary> BY_NAME;
+
+    static {
+        RuleBasedCollator names = (RuleBasedCollator) Collator.getInstance(Locale.ROOT);
+        names.setNumericCollation(true);
+        names.setStrength(Collator.SECONDARY);
+        BY_NAME = Comparator.comparing(EmoteSummary::name, names).thenComparing(EmoteSummary::id);
+    }
 
     private final Path filePath;
     private final Gson gson = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
@@ -31,50 +40,45 @@ public class WheelShortcutSettings {
     public void updateServer(String serverKey, List<EmoteSummary> availableEmotes) {
         this.serverKey = serverKey;
         Map<String, EmoteSummary> nextAvailableById = new LinkedHashMap<>();
-        for (EmoteSummary emote : availableEmotes) {
+        for (EmoteSummary emote : availableEmotes.stream().sorted(BY_NAME).toList()) {
             nextAvailableById.putIfAbsent(emote.id(), emote);
         }
         this.availableById = Collections.unmodifiableMap(nextAvailableById);
 
         List<String> storedIds = this.shortcutsByServer.get(serverKey);
-        List<String> knownIds = this.knownIdsByServer.get(serverKey);
-        boolean settingsChanged;
         if (storedIds == null) {
-            storedIds = List.copyOf(nextAvailableById.keySet());
-            this.shortcutsByServer.put(serverKey, storedIds);
-            this.knownIdsByServer.put(serverKey, storedIds);
-            settingsChanged = true;
-        } else if (knownIds == null) {
-            LinkedHashSet<String> migratedKnownIds = new LinkedHashSet<>(storedIds);
-            migratedKnownIds.remove(null);
-            migratedKnownIds.addAll(nextAvailableById.keySet());
-            this.knownIdsByServer.put(serverKey, List.copyOf(migratedKnownIds));
-            settingsChanged = true;
-        } else {
-            List<String> nextStoredIds = new ArrayList<>(storedIds);
-            LinkedHashSet<String> nextKnownIds = new LinkedHashSet<>(knownIds);
-            for (String id : storedIds) {
-                if (id != null) {
-                    nextKnownIds.add(id);
-                }
-            }
-            for (String id : nextAvailableById.keySet()) {
-                if (nextKnownIds.add(id)) {
-                    nextStoredIds.add(id);
-                }
-            }
-            settingsChanged = nextKnownIds.size() != knownIds.size();
-            if (settingsChanged) {
-                storedIds = Collections.unmodifiableList(nextStoredIds);
-                this.shortcutsByServer.put(serverKey, storedIds);
-                this.knownIdsByServer.put(serverKey, List.copyOf(nextKnownIds));
-            }
+            this.slotIds = List.copyOf(nextAvailableById.keySet());
+            return;
         }
 
-        if (settingsChanged) {
-            save();
-        }
+        List<String> updated = new ArrayList<>(storedIds);
+        addNewEmotes(updated, knownIds());
         this.slotIds = storedIds;
+        saveSlots(updated);
+    }
+
+    Collection<String> knownIds() {
+        return this.knownIdsByServer.containsKey(this.serverKey)
+            ? this.knownIdsByServer.get(this.serverKey) : this.availableById.keySet();
+    }
+
+    void addNewEmotes(List<String> slots, Collection<String> previousIds) {
+        Set<String> known = new HashSet<>(previousIds);
+        known.addAll(slots);
+        int index = 0;
+        for (String id : this.availableById.keySet()) {
+            if (known.contains(id)) {
+                continue;
+            }
+            while (index < slots.size() && (slots.get(index) == null || this.availableById.containsKey(slots.get(index)))) {
+                index++;
+            }
+            if (index < slots.size()) {
+                slots.set(index++, id);
+            } else {
+                slots.add(id);
+            }
+        }
     }
 
     public void clearSession() {
@@ -111,17 +115,6 @@ public class WheelShortcutSettings {
     }
 
     void sortSlots(List<String> slotIds, boolean groupByTag) {
-        if (!groupByTag) {
-            for (int pageEnd = slotIds.size(); pageEnd > 0;) {
-                int pageStart = (pageEnd - 1) / WheelGeometry.SLOT_COUNT * WheelGeometry.SLOT_COUNT;
-                List<String> page = slotIds.subList(pageStart, pageEnd);
-                if (page.stream().allMatch(id -> emote(id) == null)) {
-                    page.clear();
-                }
-                pageEnd = pageStart;
-            }
-        }
-
         List<EmoteSummary> selectedEmotes = new ArrayList<>();
         for (String id : slotIds) {
             EmoteSummary emote = emote(id);
@@ -129,10 +122,6 @@ public class WheelShortcutSettings {
                 selectedEmotes.add(emote);
             }
         }
-        if (selectedEmotes.size() < 2) {
-            return;
-        }
-
         Comparator<EmoteSummary> emoteOrder = BY_NAME;
         if (groupByTag) {
             Map<String, Integer> tagCounts = new HashMap<>();
@@ -154,13 +143,8 @@ public class WheelShortcutSettings {
         }
         selectedEmotes.sort(emoteOrder);
 
-        // Only the occupied, visible slots participate in sorting.
-        Iterator<EmoteSummary> sortedEmotes = selectedEmotes.iterator();
-        for (int slotIndex = 0; slotIndex < slotIds.size(); slotIndex++) {
-            if (emote(slotIds.get(slotIndex)) != null) {
-                slotIds.set(slotIndex, sortedEmotes.next().id());
-            }
-        }
+        slotIds.clear();
+        selectedEmotes.forEach(emote -> slotIds.add(emote.id()));
     }
 
     void saveSlots(List<String> nextIds) {
@@ -173,6 +157,9 @@ public class WheelShortcutSettings {
         }
 
         this.shortcutsByServer.put(this.serverKey, this.slotIds);
+        Set<String> known = new LinkedHashSet<>(this.knownIdsByServer.getOrDefault(this.serverKey, List.of()));
+        known.addAll(this.availableById.keySet());
+        this.knownIdsByServer.put(this.serverKey, List.copyOf(known));
         save();
     }
 

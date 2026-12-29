@@ -32,11 +32,12 @@ public class WheelController {
 
     public void updateEntries(List<EmoteSummary> emotes) {
         Minecraft client = Minecraft.getInstance();
-        int previousSlotCount = this.shortcutSettings.slotIds().size();
+        var previousSlots = this.shortcutSettings.slotIds();
+        var previousIds = this.shortcutSettings.knownIds();
         this.shortcutSettings.updateServer(findServerKey(client), emotes);
         this.syncedFromServer = true;
         if (client.gui.screen() instanceof WheelShortcutScreen editor) {
-            editor.refreshCatalog(previousSlotCount);
+            editor.refreshCatalog(previousSlots, previousIds);
         }
     }
 

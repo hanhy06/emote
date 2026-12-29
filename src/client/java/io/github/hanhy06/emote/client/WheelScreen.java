@@ -19,6 +19,7 @@ import net.minecraft.util.FormattedCharSequence;
 import org.joml.Matrix3x2fStack;
 import org.jspecify.annotations.NonNull;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Environment(EnvType.CLIENT)
@@ -37,6 +38,7 @@ public class WheelScreen extends Screen {
     private final WheelController controller;
     private final List<EmoteSummary> emotes;
     private final boolean hasEmotes;
+    private final List<Integer> pages = new ArrayList<>();
     private final int pageCount;
     private final KeyMapping keyMapping;
     private final Component bindingLabel;
@@ -50,13 +52,17 @@ public class WheelScreen extends Screen {
         super(Component.translatable("screen.emote.wheel.title"));
         this.controller = controller;
         this.emotes = emotes;
-        int lastPlayableSlot = emotes.size() - 1;
-        while (lastPlayableSlot >= 0 && emotes.get(lastPlayableSlot) == null) {
-            lastPlayableSlot--;
+        for (int i = 0; i * WheelGeometry.SLOT_COUNT < emotes.size(); i++) {
+            if (WheelGeometry.page(emotes, i).stream().anyMatch(java.util.Objects::nonNull)) {
+                this.pages.add(i);
+            }
         }
-        this.hasEmotes = lastPlayableSlot >= 0;
-        this.pageCount = Math.max(1, Math.ceilDiv(lastPlayableSlot + 1, WheelGeometry.SLOT_COUNT));
-        setPage(Math.clamp(pageIndex, 0, this.pageCount - 1));
+        this.hasEmotes = !this.pages.isEmpty();
+        if (!this.hasEmotes) {
+            this.pages.add(0);
+        }
+        this.pageCount = this.pages.size();
+        setPage(Math.max(0, this.pages.indexOf(pageIndex)));
         this.keyMapping = keyMapping;
         this.bindingLabel = keyMapping.getTranslatedKeyMessage();
     }
@@ -73,7 +79,7 @@ public class WheelScreen extends Screen {
         ).bounds(searchX, this.height - 24, ACTION_BUTTON_WIDTH, 20).build());
         this.addRenderableWidget(Button.builder(
             Component.translatable("screen.emote.wheel.edit"),
-            ignoredButton -> this.controller.openShortcutEditor(this.pageIndex)
+            ignoredButton -> this.controller.openShortcutEditor(this.pages.get(this.pageIndex))
         ).bounds(editX, this.height - 24, ACTION_BUTTON_WIDTH, 20).build());
     }
 
@@ -191,7 +197,7 @@ public class WheelScreen extends Screen {
 
     private void setPage(int pageIndex) {
         this.pageIndex = pageIndex;
-        this.pageEmotes = WheelGeometry.page(this.emotes, pageIndex);
+        this.pageEmotes = WheelGeometry.page(this.emotes, this.pages.get(pageIndex));
     }
 
     private void drawTitle(GuiGraphicsExtractor graphics, EmoteSummary hoveredEmote) {
