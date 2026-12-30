@@ -208,7 +208,7 @@ public final class PlaybackEngine implements ConfigListener {
                 frames.add(session);
             }
         }
-        this.framePlaybacks = List.copyOf(frames);
+        this.framePlaybacks = frames;
         if (!frames.isEmpty() || hasStressFrames) {
             try {
                 this.frameTask = this.playbackExecutor.submit(() -> {

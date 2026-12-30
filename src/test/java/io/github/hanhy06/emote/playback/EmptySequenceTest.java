@@ -233,7 +233,12 @@ class EmptySequenceTest {
         assertEquals(2, frame.timeline().segments().getFirst().endTick());
         assertEquals(dynamic ? null : Integer.valueOf(6), frame.timeline().segments().get(1).endTick());
         assertEquals(dynamic ? null : Integer.valueOf(9), frame.timeline().segments().get(2).endTick());
-        for (int tick = 0; tick < 6; tick++) frame = apply(playback.prepareAdvance());
+        var initialTimeline = frame.timeline();
+        frame = apply(playback.prepareAdvance());
+        assertSame(initialTimeline, frame.timeline());
+        for (int tick = 1; tick < 6; tick++) frame = apply(playback.prepareAdvance());
+        if (dynamic) assertNull(initialTimeline.segments().get(1).endTick());
+        else assertSame(initialTimeline, frame.timeline());
         assertEquals(PlaybackTimeline.Phase.LOOP_DELAY, frame.pose().cursor().phase());
         assertEquals(6, frame.timeline().segments().get(1).endTick());
         assertEquals(9, frame.timeline().segments().get(2).endTick());
@@ -478,7 +483,9 @@ class EmptySequenceTest {
         var frame = apply(mode.equals("server_sync") ? playback.prepareStartSynchronized(target, 0) : playback.prepareStart(target));
         assertEquals(mode.equals("once") ? Integer.valueOf(8) : null, animation.info().durationTicks());
         assertEquals(animation.info().durationTicks(), frame.timeline().durationTicks());
+        var initialTimeline = frame.timeline();
         for (int tick = 0; tick < 8; tick++) frame = apply(playback.prepareAdvance());
+        assertSame(initialTimeline, frame.timeline());
         assertEquals(8, frame.pose().timelineTick());
         assertEquals(6, target.matrix.m30(), 1e-5);
         assertEquals(1, events.size());

@@ -483,7 +483,9 @@ class SamplePoseTest {
                 assertEquals(queryCount, queryThreads.size());
                 assertTrue(queryThreads.stream().allMatch(thread -> thread == mainThread));
                 assertEquals(previous, target.matrices);
+                assertSame(initial.pose(), playback.appliedPose());
                 advance.apply();
+                assertSame(advance.pose(), playback.appliedPose());
                 advance.dispatchEvents();
                 assertEquals(4, playback.timelineTick());
                 assertThrows(IllegalStateException.class, advance::calculate);
@@ -505,7 +507,12 @@ class SamplePoseTest {
                 assertEquals(referenceTarget.matrices, target.matrices);
                 var discarded = playback.prepareAdvance();
                 worker.submit(discarded::calculate).get();
+                assertSame(seek.pose(), playback.appliedPose());
                 discarded.discard();
+                var stop = playback.prepareStop(PlaybackStopReason.MANUAL);
+                stop.apply();
+                stop.dispatchEvents();
+                assertSame(seek.pose(), playback.appliedPose());
                 assertEquals(referenceTarget.matrices, target.matrices);
             } finally {
                 release.countDown();
@@ -587,6 +594,12 @@ class SamplePoseTest {
         next.dispatchEvents();
         assertEquals(List.of("event:test:common_curves:2:2.0", "tick:2:2:2.0", "close:FINISHED",
             "event:test:second:0:10.0", "start:test:second:0:10.0", "tick:1:1:11.0"), effects);
+        var seek = playback.prepareSeekAnimation(0);
+        seek.calculate();
+        seek.apply();
+        assertEquals(10, target.matrices.get("n").m30(), 1e-6);
+        assertTrue(target.nbt.get("n/text").getBooleanOr("Glowing", false));
+        seek.dispatchEvents();
         var stop = playback.prepareStop(PlaybackStopReason.MANUAL);
         stop.calculate();
         stop.apply();
@@ -761,6 +774,9 @@ class SamplePoseTest {
         @Override public void setVisible(String nodeId, boolean visible) {}
         @Override public void setVisible(String nodeId, String attachmentId, boolean visible) {}
         @Override public void applyNbt(String nodeId, String attachmentId, CompoundTag nbt, Set<String> remove) { this.nbt.put(nodeId + "/" + attachmentId, nbt.copy()); }
-        @Override public void resetAll() { this.matrices.clear(); }
+        @Override public void resetAll() {
+            this.matrices.clear();
+            this.nbt.clear();
+        }
     }
 }

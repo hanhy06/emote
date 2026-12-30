@@ -61,14 +61,10 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
     private long lastServerTick = Long.MIN_VALUE;
     private boolean callbacksStarted;
     private boolean callbacksClosed;
-    private boolean initialized;
     private @Nullable Supplier<EmotePlayback.Frame> pendingSeek;
     private @Nullable PlaybackPlacement pendingPlacement;
-    private EmotePlayback.@Nullable PoseView appliedPose;
     private EmotePlayback.@Nullable Frame frame;
     private @Nullable RuntimeException frameError;
-    private boolean firstFrame;
-    private boolean frameApplied;
     private boolean apiStarted;
     private PlaybackPlacement.Mode appliedPlacementMode;
     private PlaybackPlacement.Mode placementMode;
@@ -234,8 +230,6 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
             return false;
         }
         this.frameError = null;
-        this.frameApplied = false;
-        this.firstFrame = this.state == PlaybackState.PENDING;
         try {
             PlaybackStopReason reason = this.lifecycle.beforeTick(this);
             if (!isActive()) {
@@ -268,11 +262,10 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
                     : 0;
             this.scene.preparePlacement(placement, deadzone);
             this.lastServerTick = serverTick;
-            if (!this.initialized) {
+            if (this.state == PlaybackState.PENDING) {
                 this.frame = this.playback.playbackMode() == EmoteAnimation.PlaybackMode.SERVER_SYNC
                         ? this.playback.prepareStartSynchronized(this.scene, worldTick)
                         : this.playback.prepareStart(this.scene);
-                this.initialized = true;
             } else {
                 Supplier<EmotePlayback.Frame> seek = this.pendingSeek;
                 this.pendingSeek = null;
@@ -302,7 +295,7 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
     }
 
     void discardFrame() {
-        if (this.frame != null && !this.frameApplied) {
+        if (this.frame != null && !this.frame.isApplied()) {
             this.frame.discard();
         }
         this.frame = null;
@@ -320,15 +313,14 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
         try {
             this.scene.applyPlacement();
             this.frame.apply();
-            this.frameApplied = true;
             this.scene.applyAnimationSkin(this.frame.skinAnimationId());
-            if (this.appliedPose != null) {
+            boolean firstFrame = this.state == PlaybackState.PENDING;
+            if (!firstFrame) {
                 this.elapsedTicks++;
             }
-            this.appliedPose = this.frame.pose();
             this.appliedPlacementMode = this.placementMode;
             this.state = PlaybackState.RUNNING;
-            if (this.firstFrame) {
+            if (firstFrame) {
                 this.scene.add();
             }
         } catch (RuntimeException exception) {
@@ -343,11 +335,12 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
      * Each callback may stop the session, so activity is checked between notifications.
      */
     void dispatchFrame() {
-        if (this.frame == null || !this.frameApplied || !isActive()) {
+        if (this.frame == null || !this.frame.isApplied() || !isActive()) {
             return;
         }
+        boolean firstFrame = !this.apiStarted;
         try {
-            if (this.firstFrame) {
+            if (firstFrame) {
                 this.lifecycle.onStarted(this);
                 if (!isActive()) {
                     return;
@@ -370,7 +363,7 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
             if (!isActive()) {
                 return;
             }
-            if (!this.firstFrame) {
+            if (!firstFrame) {
                 tickCallbacks();
             }
             if (isActive() && this.frame.result() == EmotePlayback.AdvanceResult.FINISHED) {
@@ -385,7 +378,7 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
     }
 
     private void stopPlayback(PlaybackStopReason reason) {
-        if (!this.initialized) {
+        if (this.playback.appliedPose() == null) {
             return;
         }
         EmotePlayback.Frame frame = this.playback.prepareStop(reason);
@@ -548,7 +541,7 @@ public final class PlaybackSession implements EmotePlayback.LifecycleListener {
 
     private class View implements Playback {
         protected EmotePlayback.@Nullable PoseView pose() {
-            return PlaybackSession.this.appliedPose;
+            return PlaybackSession.this.playback.appliedPose();
         }
 
         protected void requireServerThread() {

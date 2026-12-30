@@ -51,14 +51,12 @@ public final class EmotePlayback {
     private final MolangQuerySource querySource;
     private final MolangEngine.Session molangSession;
     private final AnimationEvaluator evaluator;
-    private final Map<String, Matrix4f> appliedTransforms = new HashMap<>();
-    private final Map<String, Boolean> appliedVisibility = new HashMap<>();
-    private final Map<String, Map<String, Boolean>> appliedAttachmentVisibility = new HashMap<>();
-    private final Map<String, Map<String, CompoundTag>> appliedNbt = new HashMap<>();
-    private final Map<String, Map<String, Set<String>>> appliedNbtRemoved = new HashMap<>();
+    private final AppliedState appliedState;
     private final Map<Integer, Integer> segmentLengths = new HashMap<>();
     private final Map<Integer, Integer> segmentStarts = new HashMap<>();
 
+    private @Nullable PlaybackTimeline cachedTimeline;
+    private @Nullable Integer cachedLoopDelay;
     private PoseTarget target;
     private @Nullable Frame preparingFrame;
     private @Nullable Frame pendingFrame;
@@ -104,18 +102,20 @@ public final class EmotePlayback {
     }
 
     public EmotePlayback(PreparedEmote emote, MolangQuerySource querySource, RandomGenerator random) {
-        this(emote, querySource, random, MolangEngine.INSTANCE.createSession());
+        this(emote, querySource, random, MolangEngine.INSTANCE.createSession(), new AppliedState());
     }
 
     private EmotePlayback(
             PreparedEmote emote,
             MolangQuerySource querySource,
             RandomGenerator random,
-            MolangEngine.Session molangSession
+            MolangEngine.Session molangSession,
+            AppliedState appliedState
     ) {
         this.emote = Objects.requireNonNull(emote, "emote");
         this.querySource = Objects.requireNonNull(querySource, "querySource");
         this.molangSession = molangSession;
+        this.appliedState = appliedState;
         this.model = emote instanceof PreparedAnimation animation ? animation.model() : null;
         this.evaluator = emote instanceof PreparedAnimation animation ? new AnimationEvaluator(animation, querySource) : null;
         this.selectedSteps = emote instanceof PreparedSequence sequence ? List.copyOf(selectSteps(sequence.steps(), random)) : List.of();
@@ -233,8 +233,6 @@ public final class EmotePlayback {
         frame.playbacks.add(this);
         if (this.child != null) {
             this.child.preparingFrame = frame;
-        }
-        if (this.child != null) {
             frame.playbacks.add(this.child);
         }
         this.pendingFrame = frame;
@@ -273,6 +271,7 @@ public final class EmotePlayback {
     }
 
     private void initializeAnimation() {
+        this.cachedTimeline = null;
         clearState();
         this.evaluator.initialize(0, 0, this.molangSession);
         this.startDelayTicks = this.evaluator.delay(this.model.settings().playback().startDelay(), 0, 0, 0, 0);
@@ -493,7 +492,7 @@ public final class EmotePlayback {
     ) {
         this.evaluator.sampleFrame(this.animationTick, this.loopCount, deltaTicks, this.lifetimeTicks, update, true);
         this.evaluator.finishFrame();
-        preparePose(this.evaluator, null, 0, deltaTicks == 0 ? 0 : 1, true, false);
+        preparePose(this.evaluator, null, 0, deltaTicks == 0 ? 0 : 1, true);
         executeAnimationFrame(previousAnimationTick, previousLoop, previousPhase);
         return result;
     }
@@ -503,8 +502,7 @@ public final class EmotePlayback {
             @Nullable Map<String, Supplier<Matrix4fc>> transitionStart,
             float progress,
             int interpolationTicks,
-            boolean apply,
-            boolean transition
+            boolean apply
     ) {
         Frame frame = Objects.requireNonNull(this.preparingFrame, "No frame is being prepared");
         PoseStep step = new PoseStep(evaluator, evaluator.capturePose(), transitionStart, progress);
@@ -516,13 +514,7 @@ public final class EmotePlayback {
             int nodeIndex = index;
             frame.nodeMatrices.put(evaluator.nodeId(index), () -> step.pose.matrices[nodeIndex]);
         }
-        frame.applications.add(() -> {
-            if (transition) {
-                applyTransitionPose(step);
-            } else {
-                applyEvaluator(step, interpolationTicks);
-            }
-        });
+        frame.applications.add(() -> applyEvaluator(step, interpolationTicks));
     }
 
     private AdvanceResult resolveAnimationTick(int next, boolean continueAfterLoopBoundary) {
@@ -575,7 +567,7 @@ public final class EmotePlayback {
     private void applyAnimationPose() {
         this.evaluator.sampleFrame(this.animationTick, this.loopCount, 0, this.lifetimeTicks, false, true);
         this.evaluator.finishFrame();
-        preparePose(this.evaluator, null, 0, 0, true, false);
+        preparePose(this.evaluator, null, 0, 0, true);
     }
 
     private void executeAnimationFrame(int previousAnimationTick, int previousLoop, PlaybackPhase previousPhase) {
@@ -661,7 +653,7 @@ public final class EmotePlayback {
             return;
         }
         this.childSelection = selected;
-        this.child = new EmotePlayback(selected.animation(), this.querySource, RandomGenerator.getDefault(), this.molangSession);
+        this.child = new EmotePlayback(selected.animation(), this.querySource, RandomGenerator.getDefault(), this.molangSession, this.appliedState);
         this.child.target = this.target;
         this.child.preparingFrame = this.preparingFrame;
         this.preparingFrame.playbacks.add(this.child);
@@ -672,14 +664,14 @@ public final class EmotePlayback {
             this.child.loopDelayTicks = (int) delay.value();
         }
         this.child.evaluator.sampleFrame(0, 0, 0, 0, false, false);
-        this.child.preparePose(this.child.evaluator, null, 0, 0, false, false);
+        this.child.preparePose(this.child.evaluator, null, 0, 0, false);
         this.child.phase = PlaybackPhase.RUNNING;
         for (var segment : this.sequenceSegments) {
             if (!Objects.equals(segment.stepIndex(), selected.stepIndex()) || !Objects.equals(segment.repeatIndex(), selected.repeatIndex())) {
                 continue;
             }
             if (segment.phase() == PlaybackTimeline.Phase.START_DELAY) {
-                this.segmentLengths.put(segment.segmentIndex(), this.child.startDelayTicks);
+                setSegmentLength(segment.segmentIndex(), this.child.startDelayTicks);
             }
         }
         if (this.eventExecutor != null) {
@@ -691,6 +683,9 @@ public final class EmotePlayback {
         var templates = this.sequenceSegments;
         while (this.sequenceSegment < templates.size() && !this.eventsStopped) {
             var segment = templates.get(this.sequenceSegment);
+            if (this.cachedTimeline != null && !Objects.equals(this.cachedTimeline.segments().get(this.sequenceSegment).startTick(), this.timelineTick)) {
+                this.cachedTimeline = null;
+            }
             this.segmentStarts.put(this.sequenceSegment, this.timelineTick);
             this.segmentTick = 0;
             if (segment.phase() == PlaybackTimeline.Phase.EMPTY) {
@@ -719,14 +714,11 @@ public final class EmotePlayback {
             }
             if (segment.phase() == PlaybackTimeline.Phase.START_DELAY || segment.phase() == PlaybackTimeline.Phase.ANIMATION) {
                 resetTarget();
-                clearAppliedPose();
-                this.child.clearAppliedPose();
                 this.child.phase = segment.phase() == PlaybackTimeline.Phase.START_DELAY
                         ? PlaybackPhase.START_DELAY
                         : PlaybackPhase.RUNNING;
                 this.child.evaluator.prepareFrame(this.child.animationTick, 0, 0, this.child.lifetimeTicks);
                 this.child.applyAnimationPose();
-                copyChildPose();
                 hideUnusedNodes();
                 if (segment.phase() == PlaybackTimeline.Phase.ANIMATION) {
                     startChildEvents(replayZero);
@@ -734,7 +726,7 @@ public final class EmotePlayback {
                 }
             }
             if (segment.phase() == PlaybackTimeline.Phase.LOOP_DELAY) {
-                this.segmentLengths.put(this.sequenceSegment, this.child.loopDelayTicks);
+                setSegmentLength(this.sequenceSegment, this.child.loopDelayTicks);
             }
             Integer length = sequenceSegmentDurationTicks(this.sequenceSegment);
             if (length == null) {
@@ -747,6 +739,13 @@ public final class EmotePlayback {
         }
         if (!this.eventsStopped) {
             this.phase = PlaybackPhase.FINISHED;
+        }
+    }
+
+    private void setSegmentLength(int index, int ticks) {
+        if (!Objects.equals(sequenceSegmentDurationTicks(index), ticks)) {
+            this.segmentLengths.put(index, ticks);
+            this.cachedTimeline = null;
         }
     }
 
@@ -841,7 +840,6 @@ public final class EmotePlayback {
                 if (this.segmentTick < length) {
                     break;
                 }
-                this.segmentLengths.put(this.sequenceSegment, length);
             }
             this.sequenceSegment++;
             enterSequenceSegment(true);
@@ -850,7 +848,6 @@ public final class EmotePlayback {
     }
 
     private boolean finishSequenceAnimation(PlaybackTimeline.Segment segment, AdvanceResult result) {
-        copyChildPose();
         if (this.eventsStopped) {
             return false;
         }
@@ -859,23 +856,15 @@ public final class EmotePlayback {
         if (result != AdvanceResult.FINISHED && result != AdvanceResult.LOOP_BOUNDARY) {
             return false;
         }
-        this.segmentLengths.put(this.sequenceSegment, this.segmentTick);
+        setSegmentLength(this.sequenceSegment, this.segmentTick);
         var selected = selectedAnimation(segment);
         if (selected.loopDelayAfter() && this.child.model.settings().playback().mode() == EmoteAnimation.PlaybackMode.LOOP
                 && this.sequenceSegment + 1 < this.sequenceSegments.size()
                 && this.sequenceSegments.get(this.sequenceSegment + 1).phase() == PlaybackTimeline.Phase.LOOP_DELAY) {
-            this.segmentLengths.put(this.sequenceSegment + 1, this.child.loopDelayTicks);
+            setSegmentLength(this.sequenceSegment + 1, this.child.loopDelayTicks);
         }
         closeChild(PlaybackStopReason.FINISHED);
         return !this.eventsStopped;
-    }
-
-    private void copyChildPose() {
-        EmotePlayback frameChild = this.child;
-        this.preparingFrame.applications.add(() -> {
-            frameChild.appliedTransforms.forEach((id, matrix) -> this.appliedTransforms.put(id, new Matrix4f(matrix)));
-            this.appliedVisibility.putAll(frameChild.appliedVisibility);
-        });
     }
 
     private void hideUnusedNodes() {
@@ -887,31 +876,8 @@ public final class EmotePlayback {
     }
 
     private void applyTransition(double progress) {
-        preparePose(this.child.evaluator, this.transitionStartTransforms, (float) progress, 0, true, true);
+        preparePose(this.child.evaluator, this.transitionStartTransforms, (float) progress, 0, true);
         hideUnusedNodes();
-    }
-
-    private void applyTransitionPose(PoseStep step) {
-        for (int index = 0; index < step.evaluator.nodeCount(); index++) {
-            String id = step.evaluator.nodeId(index);
-            if (!step.pose.visibility[index]) {
-                applyVisibility(id, false);
-            }
-            if (step.pose.attachmentVisibility.get(index).containsValue(false)) {
-                step.pose.attachmentVisibility.get(index).forEach((attachment, visible) -> {
-                    if (!visible) {
-                        this.target.setVisible(id, attachment, false);
-                    }
-                });
-            }
-            applyTransform(id, step.pose.matrices[index], step.pose.transformations[index], 0);
-            applyVisibility(id, step.pose.visibility[index]);
-            step.pose.attachmentVisibility.get(index).forEach((attachment, visible) -> {
-                if (visible) {
-                    this.target.setVisible(id, attachment, true);
-                }
-            });
-        }
     }
 
     public int timelineTick() {
@@ -1026,15 +992,14 @@ public final class EmotePlayback {
             return;
         }
         this.child.seekAnimationPose(animationTick);
+        this.cachedTimeline = null;
         if (this.child.model.clip().clock() == null) {
-            this.segmentLengths.put(this.sequenceSegment, this.segmentTick + this.child.model.clip().durationTicks() - animationTick);
+            setSegmentLength(this.sequenceSegment, this.segmentTick + this.child.model.clip().durationTicks() - animationTick);
         } else {
             this.segmentLengths.remove(this.sequenceSegment);
         }
         this.segmentStarts.keySet().removeIf(index -> index > this.sequenceSegment);
         this.segmentLengths.keySet().removeIf(index -> index > this.sequenceSegment);
-        clearAppliedPose();
-        copyChildPose();
         hideUnusedNodes();
     }
 
@@ -1059,6 +1024,10 @@ public final class EmotePlayback {
 
     public EmoteAnimation.PlaybackMode playbackMode() {
         return this.emote.playbackMode();
+    }
+
+    @Nullable PoseView appliedPose() {
+        return this.appliedPose;
     }
 
     public @Nullable PoseView notificationPose() {
@@ -1158,8 +1127,9 @@ public final class EmotePlayback {
             elapsed = sameExecution ? this.segmentTick : 0;
         }
         if (destination > this.sequenceSegment && this.sequenceSegments.get(this.sequenceSegment).phase() == PlaybackTimeline.Phase.EMPTY) {
-            this.segmentLengths.put(this.sequenceSegment, this.segmentTick);
+            setSegmentLength(this.sequenceSegment, this.segmentTick);
         }
+        this.cachedTimeline = null;
         this.segmentStarts.keySet().removeIf(index -> index >= destination);
         this.segmentLengths.keySet().removeIf(index -> index >= destination);
         if (!sameExecution && segment.phase() != PlaybackTimeline.Phase.EMPTY && segment.phase() != PlaybackTimeline.Phase.ANIMATION
@@ -1173,17 +1143,15 @@ public final class EmotePlayback {
                     prepareChild(source);
                 }
                 resetTarget();
-                clearAppliedPose();
                 this.child.clearState();
                 this.child.animationTick = source.animation().model().clip().durationTicks();
                 this.child.evaluator.prepareFrame(this.child.animationTick, 0, 0, this.child.lifetimeTicks);
                 this.child.applyAnimationPose();
-                copyChildPose();
                 hideUnusedNodes();
             } else {
                 this.child = null;
                 this.childSelection = null;
-                clearAppliedPose();
+                this.preparingFrame.applications.add(this.appliedState::clear);
                 this.emote.nodes().keySet().forEach(id -> applyVisibility(id, false));
             }
         }
@@ -1202,7 +1170,7 @@ public final class EmotePlayback {
             }
             this.segmentStarts.put(destination, this.timelineTick);
             if (animationTick == null) {
-                this.segmentLengths.put(destination, segment.endTick() - segment.startTick());
+                setSegmentLength(destination, segment.endTick() - segment.startTick());
             }
             this.segmentTick = elapsed;
             this.timelineTick = location;
@@ -1210,8 +1178,6 @@ public final class EmotePlayback {
             this.child.segmentTick = elapsed;
             this.child.timelineTick = Math.addExact(this.child.animationStartTick, elapsed);
             this.child.seekAnimationPose(clipTick);
-            clearAppliedPose();
-            copyChildPose();
             hideUnusedNodes();
             startChildEvents(false);
         } else {
@@ -1232,8 +1198,11 @@ public final class EmotePlayback {
         if (!(this.emote instanceof PreparedSequence)) {
             return animationTimeline();
         }
+        if (this.cachedTimeline != null) {
+            return this.cachedTimeline;
+        }
         Integer offset = 0;
-        List<PlaybackTimeline.Segment> segments = new ArrayList<>();
+        List<PlaybackTimeline.Segment> segments = new ArrayList<>(this.sequenceSegments.size());
         for (var segment : this.sequenceSegments) {
             offset = this.segmentStarts.getOrDefault(segment.segmentIndex(), offset);
             Integer length = sequenceSegmentDurationTicks(segment.segmentIndex());
@@ -1249,7 +1218,8 @@ public final class EmotePlayback {
             ));
             offset = end;
         }
-        return new PlaybackTimeline(Identifier.parse(this.emote.id()), offset, EmoteAnimation.PlaybackMode.ONCE, 0, segments);
+        this.cachedTimeline = new PlaybackTimeline(Identifier.parse(this.emote.id()), offset, EmoteAnimation.PlaybackMode.ONCE, 0, segments);
+        return this.cachedTimeline;
     }
 
     public PlaybackCursor cursor() {
@@ -1263,9 +1233,8 @@ public final class EmotePlayback {
         if (this.stoppedCursor != null) {
             return this.stoppedCursor;
         }
-        var segments = (timeline == null ? timeline() : timeline).segments();
         if (this.emote instanceof PreparedSequence) {
-            var selected = segments.get(Math.min(this.sequenceSegment, segments.size() - 1));
+            var selected = this.sequenceSegments.get(Math.min(this.sequenceSegment, this.sequenceSegments.size() - 1));
             return new PlaybackCursor(
                     selected.segmentIndex(),
                     selected.stepIndex(),
@@ -1282,6 +1251,7 @@ public final class EmotePlayback {
             case HOLDING -> PlaybackTimeline.Phase.HOLD;
             default -> PlaybackTimeline.Phase.ANIMATION;
         };
+        var segments = (timeline == null ? timeline() : timeline).segments();
         var selected = segments.stream().filter(segment -> segment.phase() == phase).findFirst().orElseThrow();
         return new PlaybackCursor(
                 selected.segmentIndex(),
@@ -1324,7 +1294,6 @@ public final class EmotePlayback {
 
     private void clearState() {
         this.transitionStartTransforms = new HashMap<>();
-        clearAppliedPose();
         this.animationTick = 0;
         this.remainingDelayTicks = 0;
         this.loopOverflow = 0;
@@ -1333,7 +1302,10 @@ public final class EmotePlayback {
 
     private void resetTarget() {
         Frame frame = Objects.requireNonNull(this.preparingFrame);
-        frame.applications.add(this.target::resetAll);
+        frame.applications.add(() -> {
+            this.target.resetAll();
+            this.appliedState.clear();
+        });
         frame.nodeMatrices.clear();
         for (String id : frame.owner.emote.nodeOrder()) {
             Matrix4fc matrix = new Matrix4f(frame.owner.emote.defaultMatrix(id));
@@ -1341,14 +1313,21 @@ public final class EmotePlayback {
         }
     }
 
-    private void clearAppliedPose() {
-        this.preparingFrame.applications.add(() -> {
-            this.appliedTransforms.clear();
-            this.appliedVisibility.clear();
-            this.appliedAttachmentVisibility.clear();
-            this.appliedNbt.clear();
-            this.appliedNbtRemoved.clear();
-        });
+    // A sequence and its children apply to one target, even across animation changes.
+    private static final class AppliedState {
+        private final Map<String, Matrix4f> transforms = new HashMap<>();
+        private final Map<String, Boolean> visibility = new HashMap<>();
+        private final Map<String, Map<String, Boolean>> attachmentVisibility = new HashMap<>();
+        private final Map<String, Map<String, CompoundTag>> nbt = new HashMap<>();
+        private final Map<String, Map<String, Set<String>>> nbtRemoved = new HashMap<>();
+
+        private void clear() {
+            this.transforms.clear();
+            this.visibility.clear();
+            this.attachmentVisibility.clear();
+            this.nbt.clear();
+            this.nbtRemoved.clear();
+        }
     }
 
     private void notifyLifecycle(Consumer<LifecycleListener> notification, boolean closing) {
@@ -1369,7 +1348,7 @@ public final class EmotePlayback {
     private void applyEvaluator(PoseStep step, int interpolationDurationTicks) {
         for (int index = 0; index < step.evaluator.nodeCount(); index++) {
             String nodeId = step.evaluator.nodeId(index);
-            Map<String, Boolean> previous = this.appliedAttachmentVisibility.computeIfAbsent(nodeId, ignored -> new HashMap<>());
+            Map<String, Boolean> previous = this.appliedState.attachmentVisibility.computeIfAbsent(nodeId, ignored -> new HashMap<>());
             if (!step.pose.visibility[index]) {
                 applyVisibility(nodeId, false);
             }
@@ -1387,6 +1366,9 @@ public final class EmotePlayback {
                     this.target.setVisible(nodeId, attachmentId, visible);
                 }
             });
+            if (step.transitionStart != null) {
+                continue;
+            }
             for (var attachment : step.pose.nbt.getOrDefault(nodeId, Map.of()).entrySet()) {
                 applyNbt(nodeId, attachment.getKey(), attachment.getValue(), step.pose.nbtRemoved.get(nodeId).get(attachment.getKey()));
             }
@@ -1399,12 +1381,12 @@ public final class EmotePlayback {
             Transformation transformation,
             int interpolationDurationTicks
     ) {
-        Matrix4f applied = this.appliedTransforms.get(nodeId);
+        Matrix4f applied = this.appliedState.transforms.get(nodeId);
         if (applied != null && matrix.equals(applied)) {
             return;
         }
         if (applied == null) {
-            this.appliedTransforms.put(nodeId, new Matrix4f(matrix));
+            this.appliedState.transforms.put(nodeId, new Matrix4f(matrix));
         } else {
             applied.set(matrix);
         }
@@ -1416,15 +1398,15 @@ public final class EmotePlayback {
             this.preparingFrame.applications.add(() -> applyVisibility(nodeId, visible));
             return;
         }
-        if (Boolean.valueOf(visible).equals(this.appliedVisibility.put(nodeId, visible))) {
+        if (Boolean.valueOf(visible).equals(this.appliedState.visibility.put(nodeId, visible))) {
             return;
         }
         this.target.setVisible(nodeId, visible);
     }
 
     private void applyNbt(String nodeId, String attachmentId, CompoundTag nbt, Set<String> remove) {
-        Map<String, CompoundTag> previous = this.appliedNbt.computeIfAbsent(nodeId, ignored -> new HashMap<>());
-        Map<String, Set<String>> previousRemoved = this.appliedNbtRemoved.computeIfAbsent(nodeId, ignored -> new HashMap<>());
+        Map<String, CompoundTag> previous = this.appliedState.nbt.computeIfAbsent(nodeId, ignored -> new HashMap<>());
+        Map<String, Set<String>> previousRemoved = this.appliedState.nbtRemoved.computeIfAbsent(nodeId, ignored -> new HashMap<>());
         if (nbt.equals(previous.get(attachmentId)) && remove.equals(previousRemoved.get(attachmentId))) {
             return;
         }
@@ -1607,7 +1589,14 @@ public final class EmotePlayback {
         } else if (playback.loopDelay() instanceof EmoteAnimation.ConstantValue constant) {
             loopDelay = (int) constant.value();
         }
-        List<PlaybackTimeline.Segment> segments = new ArrayList<>();
+        if (this.cachedTimeline != null && Objects.equals(this.cachedLoopDelay, loopDelay)) {
+            var animation = this.cachedTimeline.segments().get(this.startDelayTicks > 0 ? 1 : 0);
+            if (animation.startTick() == this.animationStartTick && Objects.equals(animation.endTick(), this.animationEndTick)) {
+                return this.cachedTimeline;
+            }
+        }
+        this.cachedLoopDelay = loopDelay;
+        List<PlaybackTimeline.Segment> segments = new ArrayList<>(3);
         if (this.startDelayTicks > 0) {
             segments.add(new PlaybackTimeline.Segment(0, null, null, PlaybackTimeline.Phase.START_DELAY, 0, this.startDelayTicks, null));
         }
@@ -1642,13 +1631,14 @@ public final class EmotePlayback {
                     this.model.id()
             ));
         }
-        return new PlaybackTimeline(
+        this.cachedTimeline = new PlaybackTimeline(
                 this.model.id(),
                 mode == EmoteAnimation.PlaybackMode.ONCE ? end : null,
                 mode,
                 loops ? Math.addExact(this.startDelayTicks, playback.loopStartTick()) : 0,
                 segments
         );
+        return this.cachedTimeline;
     }
 
     private List<EventOccurrence> timelineEvents(int previousAnimationTick, int animationTick) {
@@ -1701,7 +1691,7 @@ public final class EmotePlayback {
             RootTransform placement = target.frameRoot();
             this.placement = new RootTransform(placement.position(), placement.yaw(), placement.rotationMatrix());
             for (String id : emote.nodeOrder()) {
-                Matrix4fc applied = appliedTransforms.get(id);
+                Matrix4fc applied = appliedState.transforms.get(id);
                 Matrix4fc matrix = new Matrix4f(applied == null ? emote.defaultMatrix(id) : applied);
                 this.nodeMatrices.put(id, () -> matrix);
             }
@@ -1777,7 +1767,10 @@ public final class EmotePlayback {
                 for (Runnable application : this.applications) {
                     application.run();
                 }
-                owner.appliedPose = this.finalPose;
+                // Stop events may refer to an earlier pose than the last scene update.
+                if (!owner.eventsStopped) {
+                    owner.appliedPose = this.finalPose;
+                }
                 this.state = FrameState.APPLIED;
                 if (owner.pendingFrame == this) {
                     owner.pendingFrame = null;
@@ -1817,11 +1810,15 @@ public final class EmotePlayback {
             }
         }
 
+        public boolean isApplied() {
+            return this.state == FrameState.APPLIED || this.state == FrameState.DISPATCHED;
+        }
+
         public void discard() {
             if (this.state == FrameState.CALCULATING) {
                 throw new IllegalStateException("Calculation must finish before discarding its inputs");
             }
-            if (this.state == FrameState.APPLIED || this.state == FrameState.DISPATCHED) {
+            if (isApplied()) {
                 throw new IllegalStateException("Applied frame cannot be discarded");
             }
             this.state = FrameState.DISCARDED;

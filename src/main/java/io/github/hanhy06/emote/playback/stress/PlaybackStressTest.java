@@ -202,7 +202,6 @@ public final class PlaybackStressTest {
                 StressTestInstance instance = iterator.next();
                 instance.frame = null;
                 instance.frameError = null;
-                instance.frameApplied = false;
                 try {
                     instance.scene.preparePlacement(instance.scene.root(), 0);
                     if (instance.restart) {
@@ -224,7 +223,7 @@ public final class PlaybackStressTest {
                     current.failedInstances++;
                 }
             }
-            this.frameInstances = List.copyOf(frames);
+            this.frameInstances = frames;
             return !frames.isEmpty();
         } finally {
             current.timing.end(MAIN);
@@ -268,13 +267,12 @@ public final class PlaybackStressTest {
                 try {
                     instance.scene.applyPlacement();
                     instance.frame.apply();
-                    instance.frameApplied = true;
                     if (!instance.sceneAdded) {
                         instance.scene.add();
                         instance.sceneAdded = true;
                     }
                 } catch (RuntimeException exception) {
-                    if (!instance.frameApplied) instance.frame.discard();
+                    if (!instance.frame.isApplied()) instance.frame.discard();
                     failInstance(current, instance, exception);
                 }
             }
@@ -292,7 +290,7 @@ public final class PlaybackStressTest {
 
     public void discardFrames() {
         for (StressTestInstance instance : this.frameInstances) {
-            if (!instance.frameApplied) instance.frame.discard();
+            if (!instance.frame.isApplied()) instance.frame.discard();
         }
         releaseFrames();
     }
@@ -306,7 +304,7 @@ public final class PlaybackStressTest {
         current.timing.begin(MAIN);
         try {
             for (StressTestInstance instance : this.frameInstances) {
-                if (!instance.active || !instance.frameApplied) continue;
+                if (!instance.active || !instance.frame.isApplied()) continue;
                 try {
                     instance.frame.dispatchEvents();
                     instance.restart = instance.frame.result() == EmotePlayback.AdvanceResult.FINISHED;
@@ -559,7 +557,6 @@ public final class PlaybackStressTest {
         private boolean active = true;
         private boolean sceneAdded;
         private boolean restart;
-        private boolean frameApplied;
 
         private StressTestInstance(PreparedAnimation animation, PlaybackScene scene, EmotePlayback playback, int initialCycleTick) {
             this.animation = animation;
