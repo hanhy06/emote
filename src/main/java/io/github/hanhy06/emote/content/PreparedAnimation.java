@@ -48,7 +48,7 @@ public final class PreparedAnimation implements PreparedEmote {
     private final Map<Operation, Quaternionf> operationRotations = new IdentityHashMap<>();
     private final Map<String, MolangEngine.CompiledExpression> expressions;
     private final Set<String> queryNames;
-    private final Map<String, Matrix4f> defaultMatrices;
+    private final Map<String, Matrix4fc> defaultMatrices;
     private final int displayEntityCount;
     private final Path sourcePath;
     private final Map<String, Map<String, DisplayData>> displayContents;
@@ -392,13 +392,7 @@ public final class PreparedAnimation implements PreparedEmote {
     public int displayEntityCount() { return this.displayEntityCount; }
     public List<EmoteCallback> callbacks() { return this.model.callbacks(); }
 
-    public Matrix4fc defaultMatrix(String nodeId) {
-        Matrix4f matrix = this.defaultMatrices.get(nodeId);
-        if (matrix == null) {
-            throw new IllegalStateException("Missing default matrix for node: " + nodeId);
-        }
-        return matrix;
-    }
+    public Map<String, Matrix4fc> defaultMatrices() { return this.defaultMatrices; }
 
     @Override public Map<String, EmoteAnimation.Node> nodes() { return this.model.nodes(); }
     @Override public Map<String, Map<String, DisplayData>> displayContents() { return this.displayContents; }

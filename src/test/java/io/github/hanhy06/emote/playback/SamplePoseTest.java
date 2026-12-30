@@ -538,8 +538,11 @@ class SamplePoseTest {
                        "timeline":[{"time":"2t","source":{"type":"server"},"origin":{"type":"node","node":"n"},
                                      "action":{"type":"commands","commands":["say end"]}}],"loop":[],"stop":[]}}
             """));
+        var nodes = json.getAsJsonObject("nodes");
+        nodes.add("first_only", JsonParser.parseString("{\"attachments\":{\"text\":{\"type\":\"text_display\",\"text\":\"prop\"}}}"));
         var first = PreparedAnimation.prepare(new AnimationJsonParser().parse(Path.of("first.json"), json.toString().getBytes(StandardCharsets.UTF_8)), registries);
         json.addProperty("id", "test:second");
+        nodes.add("second_only", nodes.remove("first_only"));
         json.getAsJsonObject("animation").getAsJsonArray("tracks").get(0).getAsJsonObject().getAsJsonObject("driver")
             .add("value", JsonParser.parseString("[{\"molang\":\"10 + q.anim_time_ticks\"},0,0]"));
         var second = PreparedAnimation.prepare(new AnimationJsonParser().parse(Path.of("second.json"), json.toString().getBytes(StandardCharsets.UTF_8)), registries);
@@ -571,6 +574,7 @@ class SamplePoseTest {
         assertTrue(target.matrices.isEmpty());
         initial.apply();
         assertTrue(effects.isEmpty());
+        assertEquals(Boolean.FALSE, target.visibility.get("second_only"));
         initial.dispatchEvents();
         effects.clear();
         var advance = playback.prepareAdvance(3);
@@ -581,6 +585,8 @@ class SamplePoseTest {
         assertTrue(effects.isEmpty());
         assertEquals(0, target.matrices.get("n").m30(), 1e-6);
         advance.apply();
+        assertEquals(Boolean.FALSE, target.visibility.get("first_only"));
+        assertEquals(Boolean.TRUE, target.visibility.get("second_only"));
         assertTrue(effects.isEmpty());
         assertEquals(6, target.matrices.get("n").m30(), 1e-6);
         advance.dispatchEvents();
@@ -589,6 +595,9 @@ class SamplePoseTest {
         assertEquals(1, playback.cursor().animationTick());
         next.calculate();
         next.apply();
+        assertEquals(Boolean.FALSE, target.visibility.get("first_only"));
+        assertEquals(0, initial.pose().nodeMatrix("n").m30(), 1e-6);
+        assertEquals(6, advance.pose().nodeMatrix("n").m30(), 1e-6);
         assertEquals(11, target.matrices.get("n").m30(), 1e-6);
         assertTrue(target.nbt.get("n/text").getBooleanOr("Glowing", false));
         next.dispatchEvents();
@@ -597,6 +606,7 @@ class SamplePoseTest {
         var seek = playback.prepareSeekAnimation(0);
         seek.calculate();
         seek.apply();
+        assertEquals(Boolean.FALSE, target.visibility.get("first_only"));
         assertEquals(10, target.matrices.get("n").m30(), 1e-6);
         assertTrue(target.nbt.get("n/text").getBooleanOr("Glowing", false));
         seek.dispatchEvents();
@@ -767,16 +777,18 @@ class SamplePoseTest {
     private static final class PoseTarget implements EmotePlayback.PoseTarget {
         final Map<String, Matrix4f> matrices = new HashMap<>();
         final Map<String, CompoundTag> nbt = new HashMap<>();
+        final Map<String, Boolean> visibility = new HashMap<>();
         final Matrix4f root = new Matrix4f();
 
         @Override public Matrix4fc rootMatrix() { return this.root; }
         @Override public void applyTransform(String nodeId, Transformation transformation, int interpolationDurationTicks) { this.matrices.put(nodeId, transformation.getMatrixCopy()); }
-        @Override public void setVisible(String nodeId, boolean visible) {}
+        @Override public void setVisible(String nodeId, boolean visible) { this.visibility.put(nodeId, visible); }
         @Override public void setVisible(String nodeId, String attachmentId, boolean visible) {}
         @Override public void applyNbt(String nodeId, String attachmentId, CompoundTag nbt, Set<String> remove) { this.nbt.put(nodeId + "/" + attachmentId, nbt.copy()); }
         @Override public void resetAll() {
             this.matrices.clear();
             this.nbt.clear();
+            this.visibility.clear();
         }
     }
 }

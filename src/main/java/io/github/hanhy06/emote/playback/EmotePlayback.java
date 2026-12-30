@@ -21,7 +21,6 @@ import io.github.hanhy06.emote.util.WeightedChoiceSelector;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.jspecify.annotations.Nullable;
 
@@ -91,7 +90,7 @@ public final class EmotePlayback {
     private boolean eventsStopped;
     private LifecycleListener lifecycleListener = new LifecycleListener() {};
     private PlaybackCursor stoppedCursor;
-    private Map<String, Supplier<Matrix4fc>> transitionStartTransforms = new HashMap<>();
+    private Map<String, Matrix4fc> transitionStartTransforms = Map.of();
 
     public EmotePlayback(PreparedEmote emote) {
         this(emote, MolangQuerySource.EMPTY, RandomGenerator.getDefault());
@@ -238,8 +237,7 @@ public final class EmotePlayback {
         this.pendingFrame = frame;
         try {
             frame.result = preparation.get();
-            frame.timeline = timeline();
-            frame.finalPose = frame.view(frame.timeline);
+            frame.capturePose();
             frame.skinAnimationId = this.child != null
                     ? this.child.emote.id()
                     : this.emote instanceof PreparedAnimation ? this.emote.id() : null;
@@ -499,7 +497,7 @@ public final class EmotePlayback {
 
     private void preparePose(
             AnimationEvaluator evaluator,
-            @Nullable Map<String, Supplier<Matrix4fc>> transitionStart,
+            @Nullable Map<String, Matrix4fc> transitionStart,
             float progress,
             int interpolationTicks,
             boolean apply
@@ -510,10 +508,13 @@ public final class EmotePlayback {
         if (!apply) {
             return;
         }
+        // Never modify an earlier step: callbacks and transitions may still reference it.
+        Map<String, Matrix4fc> matrices = evaluator.nodeCount() == frame.nodeMatrices.size()
+                ? HashMap.newHashMap(evaluator.nodeCount()) : new HashMap<>(frame.nodeMatrices);
         for (int index = 0; index < evaluator.nodeCount(); index++) {
-            int nodeIndex = index;
-            frame.nodeMatrices.put(evaluator.nodeId(index), () -> step.pose.matrices[nodeIndex]);
+            matrices.put(evaluator.nodeId(index), step.pose.matrices[index]);
         }
+        frame.nodeMatrices = matrices;
         frame.applications.add(() -> applyEvaluator(step, interpolationTicks));
     }
 
@@ -680,9 +681,8 @@ public final class EmotePlayback {
     }
 
     private void enterSequenceSegment(boolean replayZero) {
-        var templates = this.sequenceSegments;
-        while (this.sequenceSegment < templates.size() && !this.eventsStopped) {
-            var segment = templates.get(this.sequenceSegment);
+        while (this.sequenceSegment < this.sequenceSegments.size() && !this.eventsStopped) {
+            var segment = this.sequenceSegments.get(this.sequenceSegment);
             if (this.cachedTimeline != null && !Objects.equals(this.cachedTimeline.segments().get(this.sequenceSegment).startTick(), this.timelineTick)) {
                 this.cachedTimeline = null;
             }
@@ -691,25 +691,20 @@ public final class EmotePlayback {
             if (segment.phase() == PlaybackTimeline.Phase.EMPTY) {
                 this.child = null;
                 this.childSelection = null;
-                this.emote.nodes().keySet().forEach(id -> applyVisibility(id, false));
+                hideUnusedNodes();
                 return;
             }
             if (segment.phase() == PlaybackTimeline.Phase.WAIT) {
                 if (this.child == null) {
-                    this.emote.nodes().keySet().forEach(id -> applyVisibility(id, false));
+                    hideUnusedNodes();
                 }
                 return;
             }
-            var selected = selectedAnimation(segment);
-            prepareChild(selected);
+            prepareChild(selectedAnimation(segment));
             if (segment.phase() == PlaybackTimeline.Phase.TRANSITION) {
-                this.transitionStartTransforms = new HashMap<>();
-                for (String id : this.child.emote.nodeOrder()) {
-                    Supplier<Matrix4fc> start = this.preparingFrame.nodeMatrices.get(id);
-                    Matrix4fc fallback = new Matrix4f(this.emote.defaultMatrix(id));
-                    this.transitionStartTransforms.put(id, start == null ? () -> fallback : start);
-                }
+                this.transitionStartTransforms = this.preparingFrame.nodeMatrices;
                 applyTransition(0);
+                hideUnusedNodes();
                 return;
             }
             if (segment.phase() == PlaybackTimeline.Phase.START_DELAY || segment.phase() == PlaybackTimeline.Phase.ANIMATION) {
@@ -777,7 +772,7 @@ public final class EmotePlayback {
             this.child.stop(reason);
         } finally {
             Frame frame = this.preparingFrame;
-            frame.notifications.add(new Notification(frame.view(), () -> frame.owner.eventAnimation = null, true));
+            frame.notifications.add(new Notification(frame.capturePose(), () -> frame.owner.eventAnimation = null, true));
             if (this.childCallbacksStarted) {
                 this.childCallbacksStarted = false;
                 notifyLifecycle(listener -> listener.onClose(reason), true);
@@ -868,16 +863,22 @@ public final class EmotePlayback {
     }
 
     private void hideUnusedNodes() {
-        for (String id : this.emote.nodes().keySet()) {
-            if (!this.child.model.nodes().containsKey(id)) {
-                applyVisibility(id, false);
-            }
+        // A frame may enter another animation before these visibility changes are applied.
+        Set<String> activeNodes = this.child == null ? Set.of() : this.child.model.nodes().keySet();
+        if (activeNodes.size() == this.emote.nodeOrder().size()) {
+            return;
         }
+        this.preparingFrame.applications.add(() -> {
+            for (String id : this.emote.nodeOrder()) {
+                if (!activeNodes.contains(id)) {
+                    applyVisibility(id, false);
+                }
+            }
+        });
     }
 
     private void applyTransition(double progress) {
         preparePose(this.child.evaluator, this.transitionStartTransforms, (float) progress, 0, true);
-        hideUnusedNodes();
     }
 
     public int timelineTick() {
@@ -927,9 +928,9 @@ public final class EmotePlayback {
         if (this.phase == PlaybackPhase.START_DELAY) {
             this.loopCount = 0;
             this.animationStartTick = this.startDelayTicks;
-        this.animationEndTick = this.model.clip().clock() == null
-                ? Math.addExact(this.startDelayTicks, this.model.clip().durationTicks())
-                : null;
+            this.animationEndTick = this.model.clip().clock() == null
+                    ? Math.addExact(this.startDelayTicks, this.model.clip().durationTicks())
+                    : null;
             this.remainingDelayTicks = this.startDelayTicks - this.segmentTick;
         } else if (this.phase == PlaybackPhase.LOOP_DELAY) {
             this.loopDelayTicks = Objects.requireNonNull(segment.endTick()) - Objects.requireNonNull(segment.startTick());
@@ -1152,7 +1153,7 @@ public final class EmotePlayback {
                 this.child = null;
                 this.childSelection = null;
                 this.preparingFrame.applications.add(this.appliedState::clear);
-                this.emote.nodes().keySet().forEach(id -> applyVisibility(id, false));
+                hideUnusedNodes();
             }
         }
         if (!sameExecution && (segment.phase() == PlaybackTimeline.Phase.ANIMATION || segment.phase() == PlaybackTimeline.Phase.START_DELAY
@@ -1293,7 +1294,7 @@ public final class EmotePlayback {
     }
 
     private void clearState() {
-        this.transitionStartTransforms = new HashMap<>();
+        this.transitionStartTransforms = Map.of();
         this.animationTick = 0;
         this.remainingDelayTicks = 0;
         this.loopOverflow = 0;
@@ -1306,16 +1307,12 @@ public final class EmotePlayback {
             this.target.resetAll();
             this.appliedState.clear();
         });
-        frame.nodeMatrices.clear();
-        for (String id : frame.owner.emote.nodeOrder()) {
-            Matrix4fc matrix = new Matrix4f(frame.owner.emote.defaultMatrix(id));
-            frame.nodeMatrices.put(id, () -> matrix);
-        }
+        frame.nodeMatrices = frame.owner.emote.defaultMatrices();
     }
 
     // A sequence and its children apply to one target, even across animation changes.
     private static final class AppliedState {
-        private final Map<String, Matrix4f> transforms = new HashMap<>();
+        private final Map<String, Matrix4fc> transforms = new HashMap<>();
         private final Map<String, Boolean> visibility = new HashMap<>();
         private final Map<String, Map<String, Boolean>> attachmentVisibility = new HashMap<>();
         private final Map<String, Map<String, CompoundTag>> nbt = new HashMap<>();
@@ -1333,12 +1330,12 @@ public final class EmotePlayback {
     private void notifyLifecycle(Consumer<LifecycleListener> notification, boolean closing) {
         Frame frame = Objects.requireNonNull(this.preparingFrame);
         LifecycleListener listener = this.lifecycleListener;
-        frame.notifications.add(new Notification(frame.view(), () -> notification.accept(listener), closing));
+        frame.notifications.add(new Notification(frame.capturePose(), () -> notification.accept(listener), closing));
     }
 
     private void recordEventPose() {
         Frame frame = this.preparingFrame;
-        PoseView pose = frame.view();
+        PoseView pose = frame.capturePose();
         frame.notifications.add(new Notification(pose, () -> {
             frame.owner.eventAnimation = this.model;
             frame.owner.eventPose = pose;
@@ -1381,23 +1378,15 @@ public final class EmotePlayback {
             Transformation transformation,
             int interpolationDurationTicks
     ) {
-        Matrix4f applied = this.appliedState.transforms.get(nodeId);
+        Matrix4fc applied = this.appliedState.transforms.get(nodeId);
         if (applied != null && matrix.equals(applied)) {
             return;
         }
-        if (applied == null) {
-            this.appliedState.transforms.put(nodeId, new Matrix4f(matrix));
-        } else {
-            applied.set(matrix);
-        }
+        this.appliedState.transforms.put(nodeId, matrix);
         this.target.applyTransform(nodeId, transformation, interpolationDurationTicks);
     }
 
     private void applyVisibility(String nodeId, boolean visible) {
-        if (this.preparingFrame != null) {
-            this.preparingFrame.applications.add(() -> applyVisibility(nodeId, visible));
-            return;
-        }
         if (Boolean.valueOf(visible).equals(this.appliedState.visibility.put(nodeId, visible))) {
             return;
         }
@@ -1423,7 +1412,7 @@ public final class EmotePlayback {
     ) {
         execute(events.stream()
                 .map(event -> new EmotePlayback.EventOccurrence(
-                        event, animationId, animationTick, stopEvent, this.preparingFrame.view()
+                        event, animationId, animationTick, stopEvent, this.preparingFrame.capturePose()
                 ))
                 .toList());
     }
@@ -1654,14 +1643,14 @@ public final class EmotePlayback {
                         : event.tick() >= animationTick && event.tick() < previousAnimationTick
                                 && event.direction() != EmoteAnimation.Direction.FORWARD)
                 .sorted(forward ? order : order.reversed())
-                .map(event -> new EventOccurrence(event.event(), this.model.id(), event.tick(), false, this.preparingFrame.view()))
+                .map(event -> new EventOccurrence(event.event(), this.model.id(), event.tick(), false, this.preparingFrame.capturePose()))
                 .toList();
     }
 
     private List<EventOccurrence> timelineEventsAt(int animationTick) {
         return this.model.clip().events().timeline().stream()
                 .filter(event -> event.tick() == animationTick && event.direction() != EmoteAnimation.Direction.BACKWARD)
-                .map(event -> new EventOccurrence(event.event(), this.model.id(), event.tick(), false, this.preparingFrame.view()))
+                .map(event -> new EventOccurrence(event.event(), this.model.id(), event.tick(), false, this.preparingFrame.capturePose()))
                 .toList();
     }
 
@@ -1671,42 +1660,38 @@ public final class EmotePlayback {
      */
     public final class Frame {
         private final EmotePlayback owner = EmotePlayback.this;
-        private final Matrix4fc root = new Matrix4f(target.frameRoot().rotationMatrix());
-        private final RootTransform placement;
+        private final RootTransform placement = target.frameRoot();
         private final float orientationYaw = target.frameOrientationYaw();
         private final List<PoseStep> poses = new ArrayList<>();
         private final List<Runnable> applications = new ArrayList<>();
         private final List<Notification> notifications = new ArrayList<>();
         private final Set<EmotePlayback> playbacks = new HashSet<>();
-        private final Map<String, Supplier<Matrix4fc>> nodeMatrices = new HashMap<>();
+        private Map<String, Matrix4fc> nodeMatrices;
         private volatile FrameState state = FrameState.PREPARED;
         private AdvanceResult result;
-        private PoseView finalPose;
+        private PoseView pose;
         private @Nullable PoseView fixedView;
         private PlaybackTimeline timeline;
         private @Nullable String skinAnimationId;
         private boolean eventsCancelled;
 
         private Frame() {
-            RootTransform placement = target.frameRoot();
-            this.placement = new RootTransform(placement.position(), placement.yaw(), placement.rotationMatrix());
-            for (String id : emote.nodeOrder()) {
-                Matrix4fc applied = appliedState.transforms.get(id);
-                Matrix4fc matrix = new Matrix4f(applied == null ? emote.defaultMatrix(id) : applied);
-                this.nodeMatrices.put(id, () -> matrix);
-            }
+            this.nodeMatrices = appliedPose == null || appliedState.transforms.isEmpty()
+                    ? emote.defaultMatrices() : appliedPose.nodeMatrices;
         }
 
-        private PoseView view() {
-            return view(null);
-        }
-
-        private PoseView view(@Nullable PlaybackTimeline timeline) {
+        private PoseView capturePose() {
+            this.timeline = owner.timeline();
             if (this.fixedView != null) {
-                return this.fixedView;
+                this.pose = this.fixedView;
+                return this.pose;
             }
-            PlaybackTimeline resolved = timeline == null ? owner.timeline() : timeline;
-            return new PoseView(owner.timelineTick, owner.cursor(resolved), resolved, root, placement, orientationYaw, nodeMatrices);
+            PlaybackCursor cursor = owner.cursor(this.timeline);
+            if (this.pose == null || this.pose.nodeMatrices != this.nodeMatrices || this.pose.timeline != this.timeline
+                    || this.pose.timelineTick != owner.timelineTick || !this.pose.cursor.equals(cursor)) {
+                this.pose = new PoseView(owner.timelineTick, cursor, this.timeline, this.placement, this.orientationYaw, this.nodeMatrices);
+            }
+            return this.pose;
         }
 
         public AdvanceResult result() {
@@ -1714,7 +1699,7 @@ public final class EmotePlayback {
         }
 
         public PoseView pose() {
-            return this.finalPose;
+            return this.pose;
         }
 
         public PlaybackTimeline timeline() {
@@ -1739,14 +1724,7 @@ public final class EmotePlayback {
             this.state = FrameState.CALCULATING;
             try {
                 for (PoseStep step : this.poses) {
-                    Map<String, Matrix4f> starts = null;
-                    if (step.transitionStart != null) {
-                        starts = new HashMap<>();
-                        for (var entry : step.transitionStart.entrySet()) {
-                            starts.put(entry.getKey(), new Matrix4f(entry.getValue().get()));
-                        }
-                    }
-                    step.evaluator.calculatePose(step.pose, this.root, starts, step.progress);
+                    step.evaluator.calculatePose(step.pose, this.placement.rotationMatrix(), step.transitionStart, step.progress);
                 }
                 this.state = FrameState.CALCULATED;
             } catch (RuntimeException | Error exception) {
@@ -1769,7 +1747,7 @@ public final class EmotePlayback {
                 }
                 // Stop events may refer to an earlier pose than the last scene update.
                 if (!owner.eventsStopped) {
-                    owner.appliedPose = this.finalPose;
+                    owner.appliedPose = this.pose;
                 }
                 this.state = FrameState.APPLIED;
                 if (owner.pendingFrame == this) {
@@ -1803,7 +1781,7 @@ public final class EmotePlayback {
                     notification.action.run();
                 }
                 if (!this.eventsCancelled && owner.eventAnimation != null) {
-                    owner.eventPose = this.finalPose;
+                    owner.eventPose = this.pose;
                 }
             } finally {
                 owner.notificationView = previous;
@@ -1832,35 +1810,32 @@ public final class EmotePlayback {
         private final int timelineTick;
         private final PlaybackCursor cursor;
         private final PlaybackTimeline timeline;
-        private final Matrix4fc root;
         private final RootTransform placement;
         private final float orientationYaw;
-        private final Map<String, Supplier<Matrix4fc>> nodeMatrices;
+        private final Map<String, Matrix4fc> nodeMatrices;
 
         private PoseView(
                 int timelineTick,
                 PlaybackCursor cursor,
                 PlaybackTimeline timeline,
-                Matrix4fc root,
                 RootTransform placement,
                 float orientationYaw,
-                Map<String, Supplier<Matrix4fc>> nodeMatrices
+                Map<String, Matrix4fc> nodeMatrices
         ) {
             this.timelineTick = timelineTick;
             this.cursor = cursor;
             this.timeline = timeline;
-            this.root = root;
             this.placement = placement;
             this.orientationYaw = orientationYaw;
-            this.nodeMatrices = Map.copyOf(nodeMatrices);
+            this.nodeMatrices = nodeMatrices;
         }
 
         public Matrix4fc nodeMatrix(String id) {
-            Supplier<Matrix4fc> matrix = this.nodeMatrices.get(id);
+            Matrix4fc matrix = this.nodeMatrices.get(id);
             if (matrix == null) {
                 throw new IllegalArgumentException("Unknown node: " + id);
             }
-            return new Matrix4f(this.root).mul(matrix.get());
+            return this.placement.displayMatrix(matrix);
         }
 
         public RootTransform root() {
@@ -1887,15 +1862,9 @@ public final class EmotePlayback {
     private record PoseStep(
             AnimationEvaluator evaluator,
             AnimationEvaluator.Pose pose,
-            @Nullable Map<String, Supplier<Matrix4fc>> transitionStart,
+            @Nullable Map<String, Matrix4fc> transitionStart,
             float progress
-    ) {
-        private PoseStep {
-            if (transitionStart != null) {
-                transitionStart = Map.copyOf(transitionStart);
-            }
-        }
-    }
+    ) {}
 
     private record Notification(PoseView view, Runnable action, boolean closing) {}
 
@@ -1948,7 +1917,7 @@ public final class EmotePlayback {
     public interface PoseTarget {
         Matrix4fc rootMatrix();
         default RootTransform root() {
-            return new RootTransform(Vec3.ZERO, 0, new Matrix4f(rootMatrix()));
+            return new RootTransform(Vec3.ZERO, 0, rootMatrix());
         }
 
         default float orientationYaw() {

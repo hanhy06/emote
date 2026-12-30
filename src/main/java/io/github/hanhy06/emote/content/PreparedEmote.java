@@ -70,6 +70,12 @@ public sealed interface PreparedEmote permits PreparedAnimation, PreparedSequenc
     List<EmoteCallback> callbacks();
     int displayEntityCount();
     float rotationDeadzone();
-    Matrix4fc defaultMatrix(String nodeId);
+    Map<String, Matrix4fc> defaultMatrices();
+
+    default Matrix4fc defaultMatrix(String nodeId) {
+        Matrix4fc matrix = defaultMatrices().get(nodeId);
+        if (matrix == null) throw new IllegalStateException("Missing default matrix for node: " + nodeId);
+        return matrix;
+    }
 
 }

@@ -294,8 +294,9 @@ class EmptySequenceTest {
         assertNull(firstClose.timeline().segments().get(1).endTick());
 
         for (int tick = 0; tick < 5; tick++) apply(playback.prepareAdvance());
-        apply(playback.prepareSeekStep(2, 0, 0));
+        var seek = apply(playback.prepareSeekStep(2, 0, 0));
         var secondStart = starts.getLast();
+        assertSame(secondStart, seek.pose());
         assertEquals(2, secondStart.cursor().stepIndex());
         assertEquals(7, secondStart.timelineTick());
         assertEquals(0, secondStart.cursor().animationTick());
@@ -308,6 +309,7 @@ class EmptySequenceTest {
         assertEquals(1, closes.getLast().cursor().animationTick());
         assertEquals(11, closes.getLast().nodeMatrix("n").m30());
         assertEquals(10, secondStart.nodeMatrix("n").m30());
+        assertEquals(12, firstClose.nodeMatrix("n").m30());
         assertNull(firstClose.timeline().segments().get(1).endTick());
         assertNull(playback.notificationPose());
     }

@@ -9,7 +9,7 @@ import org.joml.Matrix4fc;
  * Stores a playback's world position and model rotation at its initial yaw.
  * The supplied rotation matrix is copied on construction.
  */
-public record RootTransform(Vec3 position, float yaw, Matrix4f rotationMatrix) {
+public record RootTransform(Vec3 position, float yaw, Matrix4fc rotationMatrix) {
     private static final float MODEL_FORWARD_YAW_OFFSET = 180.0F;
 
     public RootTransform {

@@ -20,7 +20,7 @@ public final class PreparedSequence implements PreparedEmote {
     private final List<Step> steps;
     private final Map<String, EmoteAnimation.Node> nodes;
     private final Map<String, Map<String, DisplayData>> displayContents;
-    private final Map<String, Matrix4f> defaultMatrices;
+    private final Map<String, Matrix4fc> defaultMatrices;
     private final List<String> nodeOrder;
     private final List<SkinBinding> skinBindings;
     private final @Nullable Integer durationTicks;
@@ -165,11 +165,7 @@ public final class PreparedSequence implements PreparedEmote {
     @Override public List<EmoteCallback> callbacks() { return this.model.callbacks(); }
     @Override public float rotationDeadzone() { return this.rotationDeadzone; }
     @Override public int displayEntityCount() { return this.displayContents.values().stream().mapToInt(Map::size).sum(); }
-    @Override public Matrix4fc defaultMatrix(String nodeId) {
-        Matrix4f matrix = this.defaultMatrices.get(nodeId);
-        if (matrix == null) throw new IllegalStateException("Missing default matrix for node: " + nodeId);
-        return matrix;
-    }
+    @Override public Map<String, Matrix4fc> defaultMatrices() { return this.defaultMatrices; }
 
     public sealed interface Step permits AnimationStep, WaitStep {
     }

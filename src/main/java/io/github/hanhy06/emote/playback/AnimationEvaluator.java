@@ -85,7 +85,7 @@ final class AnimationEvaluator {
     private final Map<String, double[]> sharedValues = new HashMap<>();
     private final Set<String> evaluatingValues = new HashSet<>();
 
-    private Map<String, Matrix4f> transitionInput;
+    private Map<String, ? extends Matrix4fc> transitionInput;
     private long sampleGeneration;
     private long transitionGeneration;
     private int nbtCycle;
@@ -293,7 +293,7 @@ final class AnimationEvaluator {
      * Composes a captured pose in node order, including inheritance and transition blending.
      * Node matrices remain relative to the playback root; display transforms include its rotation.
      */
-    void calculatePose(Pose pose, Matrix4fc rootMatrix, Map<String, Matrix4f> transitionStart, float progress) {
+    void calculatePose(Pose pose, Matrix4fc rootMatrix, Map<String, ? extends Matrix4fc> transitionStart, float progress) {
         boolean prepareTransition = transitionStart != null
                 && (transitionStart != this.transitionInput || pose.generation != this.transitionGeneration);
         for (int index = 0; index < this.nodeIds.size(); index++) {
@@ -380,7 +380,7 @@ final class AnimationEvaluator {
                         node.attachments().get(attachmentId).visible()
                 ));
             }
-            pose.matrices[index] = new Matrix4f(matrix);
+            pose.matrices[index].set(matrix);
             pose.transformations[index] = this.transformations[index];
             pose.visibility[index] = visible;
             pose.attachmentVisibility.add(Map.copyOf(attachments));
@@ -778,7 +778,8 @@ final class AnimationEvaluator {
         private final long generation;
         private final Map<Track, double[]> values = new IdentityHashMap<>();
         private final Map<Track, Boolean> sampledVisibility = new IdentityHashMap<>();
-        final Matrix4fc[] matrices;
+        // Frames can reference these outputs before calculation. Each matrix is filled once by the worker.
+        final Matrix4f[] matrices;
         final Transformation[] transformations;
         final boolean[] visibility;
         final List<Map<String, Boolean>> attachmentVisibility = new ArrayList<>();
@@ -787,7 +788,8 @@ final class AnimationEvaluator {
 
         private Pose(long generation, int count) {
             this.generation = generation;
-            this.matrices = new Matrix4fc[count];
+            this.matrices = new Matrix4f[count];
+            for (int index = 0; index < count; index++) this.matrices[index] = new Matrix4f();
             this.transformations = new Transformation[count];
             this.visibility = new boolean[count];
         }
