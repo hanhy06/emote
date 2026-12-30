@@ -40,6 +40,7 @@ public final class PreparedAnimation implements PreparedEmote {
     private final List<Map<String, Track>> attachmentVisibilityTracks = new ArrayList<>();
     private final List<Map<String, Track>> nbtTracks = new ArrayList<>();
     private final boolean hasNbtTracks;
+    private final boolean canStartAtCyclePhase;
     private final Map<Track, Boolean> defaultVisibility = new IdentityHashMap<>();
     private final Map<Track, Operation> trackOperations = new IdentityHashMap<>();
     private final Map<List<Double>, double[]> baseValues = new IdentityHashMap<>();
@@ -116,6 +117,20 @@ public final class PreparedAnimation implements PreparedEmote {
         this.defaultMatrices = Map.copyOf(matrices);
         this.displayContents = Map.copyOf(displayContents);
         this.displayEntityCount = displayContents.values().stream().mapToInt(Map::size).sum();
+        var playback = this.model.settings().playback();
+        boolean fixedClock = this.model.clip().clock() == null && this.model.molang().tick() == null
+            && playback.startDelay() instanceof EmoteAnimation.ConstantValue
+            && playback.loopDelay() instanceof EmoteAnimation.ConstantValue;
+        boolean dynamicNbt = this.hasNbtTracks && this.model.clip().tracks().stream()
+            .filter(track -> track.channel() == Channel.NBT)
+            .flatMap(track -> track.driver().keys().stream())
+            .anyMatch(key -> key.post() instanceof EmoteAnimation.MolangNbtValue);
+        this.canStartAtCyclePhase = fixedClock && !dynamicNbt;
+        if (playback.mode() == EmoteAnimation.PlaybackMode.SERVER_SYNC && !this.canStartAtCyclePhase) {
+            throw new IllegalArgumentException(fixedClock
+                ? "$.animation.playback: server_sync cannot reconstruct dynamic NBT"
+                : "$.animation.playback: server_sync requires reconstructible clock and state");
+        }
         requireSupportedPlayback();
     }
 
@@ -265,13 +280,6 @@ public final class PreparedAnimation implements PreparedEmote {
     }
 
     private void requireSupportedPlayback() {
-        var playback = model.settings().playback();
-        if (playback.mode() == EmoteAnimation.PlaybackMode.SERVER_SYNC
-            && (model.clip().clock() != null || model.molang().tick() != null
-            || !(playback.startDelay() instanceof EmoteAnimation.ConstantValue)
-            || !(playback.loopDelay() instanceof EmoteAnimation.ConstantValue))) {
-            throw new IllegalArgumentException("$.animation.playback: server_sync requires reconstructible clock and state");
-        }
         var events = model.clip().events();
         Map<String, List<EmoteAnimation.Event>> phases = Map.of(
             "start", events.start(),
@@ -292,12 +300,6 @@ public final class PreparedAnimation implements PreparedEmote {
                 throw new IllegalArgumentException("$.nodes." + id + ".inherit requires orientation unavailable from a matrix ancestor");
             }
             if (parentUnknown || node.transform().stream().anyMatch(op -> op.op() == EmoteAnimation.OperationType.MATRIX)) unknownOrientations.add(id);
-        }
-        for (var track : model.clip().tracks()) {
-            if (playback.mode() == EmoteAnimation.PlaybackMode.SERVER_SYNC
-                && track.driver().keys().stream().anyMatch(key -> key.post() instanceof EmoteAnimation.MolangNbtValue)) {
-                throw new IllegalArgumentException("$.animation.playback: server_sync cannot reconstruct dynamic NBT");
-            }
         }
     }
 
@@ -410,6 +412,7 @@ public final class PreparedAnimation implements PreparedEmote {
     public @Nullable Track visibilityTrack(int nodeIndex, String attachmentId) { return this.attachmentVisibilityTracks.get(nodeIndex).get(attachmentId); }
     public Map<String, Track> nbtTracks(int nodeIndex) { return this.nbtTracks.get(nodeIndex); }
     public boolean hasNbtTracks() { return this.hasNbtTracks; }
+    public boolean canStartAtCyclePhase() { return this.canStartAtCyclePhase; }
     public boolean defaultVisibility(Track track) { return this.defaultVisibility.get(track); }
     public Operation operation(Track track) { return this.trackOperations.get(track); }
     public double[] baseValue(List<Double> value) { return this.baseValues.get(value); }

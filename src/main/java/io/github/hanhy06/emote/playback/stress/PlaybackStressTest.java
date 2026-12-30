@@ -210,7 +210,7 @@ public final class PlaybackStressTest {
                         instance.restart = false;
                     } else if (!instance.sceneAdded) {
                         instance.frame = prepareInitialFrame(
-                            instance.playback, instance.scene, instance.animation.model(), instance.initialCycleTick
+                            instance.playback, instance.scene, instance.animation, instance.initialCycleTick
                         );
                     } else {
                         instance.frame = instance.playback.prepareAdvance();
@@ -392,22 +392,19 @@ public final class PlaybackStressTest {
         };
     }
 
-    private EmotePlayback.Frame prepareInitialFrame(
+    static EmotePlayback.Frame prepareInitialFrame(
         EmotePlayback playback,
         EmotePlayback.PoseTarget target,
-        EmoteAnimation animation,
+        PreparedAnimation animation,
         int requestedCycleTick
     ) {
-        int initialCycleTick = requestedCycleTick;
-        if (animation.settings().playback().mode() == EmoteAnimation.PlaybackMode.ONCE
-            || animation.settings().playback().mode() == EmoteAnimation.PlaybackMode.HOLD) {
-            initialCycleTick = Math.clamp(
-                initialCycleTick,
-                0,
-                Math.max(0, animation.clip().durationTicks() - 1)
-            );
+        if (!animation.canStartAtCyclePhase()) {
+            return playback.prepareStart(target);
         }
-        return playback.prepareStartAtCyclePhase(target, initialCycleTick);
+        if (animation.playbackMode() == EmoteAnimation.PlaybackMode.ONCE || animation.playbackMode() == EmoteAnimation.PlaybackMode.HOLD) {
+            requestedCycleTick = Math.clamp(requestedCycleTick, 0, Math.max(0, animation.model().clip().durationTicks() - 1));
+        }
+        return playback.prepareStartAtCyclePhase(target, requestedCycleTick);
     }
 
     public record StartResult(int instanceCount, int displayEntityCount) {

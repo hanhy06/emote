@@ -282,21 +282,13 @@ public final class EmotePlayback {
     }
 
     private void startAtCyclePhaseUnchecked(long cycleTick) {
-        if (this.emote instanceof PreparedSequence) {
-            throw new IllegalStateException("Cycle phase placement requires an animation");
-        }
-        var playback = this.model.settings().playback();
-        if (this.model.clip().clock() != null || this.model.molang().tick() != null
-                || !(playback.startDelay() instanceof EmoteAnimation.ConstantValue)
-                || !(playback.loopDelay() instanceof EmoteAnimation.ConstantValue delay)
-                || this.model.clip().tracks().stream()
-                        .flatMap(track -> track.driver().keys().stream())
-                        .anyMatch(key -> key.post() instanceof EmoteAnimation.MolangNbtValue)) {
+        if (!(this.emote instanceof PreparedAnimation animation) || !animation.canStartAtCyclePhase()) {
             throw new IllegalStateException("Cycle phase placement requires a reconstructible clock and fixed delays");
         }
         resetTarget();
         initializeAnimation();
         this.cycleTick = Math.max(0, cycleTick);
+        var delay = (EmoteAnimation.ConstantValue) this.model.settings().playback().loopDelay();
         this.loopDelayTicks = (int) delay.value();
         placeAtCycleTick(this.cycleTick);
         applyAnimationPose();
