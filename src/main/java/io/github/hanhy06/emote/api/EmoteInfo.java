@@ -8,18 +8,19 @@ import java.util.Objects;
 
 /**
  * Describes an emote available through the public API.
+ *
  * @param durationTicks null when the duration cannot be determined as a fixed number of ticks
  * @param cooldownTicks cooldown duration in game ticks
  */
 public record EmoteInfo(
-    Identifier id,
-    Kind kind,
-    boolean standalone,
-    EmoteMetadata metadata,
-    EmotePlayerBehavior playerBehavior,
-    @Nullable Integer durationTicks,
-    int cooldownTicks,
-    EmoteAnimation.PlaybackMode playbackMode
+        Identifier id,
+        Kind kind,
+        boolean standalone,
+        EmoteMetadata metadata,
+        EmotePlayerBehavior playerBehavior,
+        @Nullable Integer durationTicks,
+        int cooldownTicks,
+        EmoteAnimation.PlaybackMode playbackMode
 ) {
     public enum Kind { ANIMATION, SEQUENCE }
 

@@ -40,7 +40,9 @@ public final class EmotePlayEvent {
         return this.cancellationMessage != null;
     }
 
-    /** @throws IllegalStateException if the request has not been cancelled */
+    /**
+     * @throws IllegalStateException if the request has not been cancelled
+     */
     public Component cancellationMessage() {
         if (this.cancellationMessage == null) {
             throw new IllegalStateException("The play event is not cancelled.");

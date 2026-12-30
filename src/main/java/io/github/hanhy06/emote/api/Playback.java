@@ -20,11 +20,16 @@ import java.util.UUID;
  */
 public interface Playback {
     UUID getSessionId();
+
     Identifier getEmoteId();
+
     EmoteInfo getEmote();
+
     PlaybackState getState();
+
     /** Returns whether the session is pending or running; closing sessions are already inactive. */
     boolean isActive();
+
     /** Empty until closing begins; the reason remains available after the session closes. */
     Optional<PlaybackStopReason> getStopReason();
 
@@ -62,21 +67,30 @@ public interface Playback {
      * The Animation's declared clip duration remains available separately through its clip data.
      */
     @Nullable PlaybackTimeline getTimeline();
+
     MinecraftServer getServer();
+
     ServerLevel getWorld();
+
     PlaybackPlacement getPlacement();
+
     Vec3 getRootPosition();
+
     /** Returns the primary actor, named {@code actor}; actorless playback returns empty. */
     Optional<Entity> getActor();
+
     /** Returns a bound actor, or empty if the name is unknown or the entity has been removed. */
     Optional<Entity> getActor(String name);
+
     /**
      * Returns the node's transformed origin in absolute world coordinates, including nodes without attachments.
      * Empty before a pose is available or when the node is unknown.
      */
     Optional<Vec3> getNodeWorldPosition(String nodeId);
+
     /** Begins closing with the manual reason; returns whether this call stopped an active session. */
     boolean stop();
+
     /** Begins closing with the supplied reason; callbacks and display cleanup run in deferred playback cleanup. */
     boolean stop(PlaybackStopReason reason);
 
@@ -107,11 +121,13 @@ public interface Playback {
      * @throws IllegalArgumentException if the step, repetition or clip position does not identify a valid destination
      */
     boolean seekStep(int stepIndex, int repeatIndex, int animationTick);
+
     /**
      * Queues a root placement change without restarting; returns false for an inactive session.
      * Actor placement resumes following the actor and throws {@link IllegalArgumentException} if no actor placement exists.
      */
     boolean setPlacement(PlaybackPlacement placement);
+
     /**
      * Replaces the content of an existing block display in this session. Hidden displays stay hidden.
      * Later animation NBT can overwrite the change. All setDisplay overloads follow the same rules.
@@ -120,8 +136,10 @@ public interface Playback {
      * @throws IllegalArgumentException if the target is missing or has the wrong display type
      */
     boolean setDisplay(String nodeId, String attachmentId, BlockState state);
+
     /** Replaces an item display's stack while preserving its display context. */
     boolean setDisplay(String nodeId, String attachmentId, ItemStack item);
+
     /** Replaces a text display's component, resolving it in the display's world. */
     boolean setDisplay(String nodeId, String attachmentId, Component text);
 

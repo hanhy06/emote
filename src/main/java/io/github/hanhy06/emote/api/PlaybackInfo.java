@@ -8,20 +8,21 @@ import java.util.UUID;
 
 /**
  * Point-in-time playback status for API consumers.
+ *
  * @param playerUuid null when the playback has no player actor
  * @param elapsedTicks ticks elapsed since this playback session started
  * @param timelineTick current timeline tick, null before the first playback pose is available
  * @param cursor current segment cursor, null before the first playback pose is available
  */
 public record PlaybackInfo(
-    UUID sessionId,
-    @Nullable UUID playerUuid,
-    Identifier emoteId,
-    PlaybackState state,
-    long elapsedTicks,
-    @Nullable Integer timelineTick,
-    @Nullable PlaybackCursor cursor,
-    PlaybackPlacement placement
+        UUID sessionId,
+        @Nullable UUID playerUuid,
+        Identifier emoteId,
+        PlaybackState state,
+        long elapsedTicks,
+        @Nullable Integer timelineTick,
+        @Nullable PlaybackCursor cursor,
+        PlaybackPlacement placement
 ) {
     public PlaybackInfo {
         Objects.requireNonNull(sessionId, "sessionId");

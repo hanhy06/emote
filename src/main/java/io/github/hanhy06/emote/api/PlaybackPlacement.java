@@ -7,6 +7,7 @@ import java.util.Objects;
 
 /**
  * Root position and orientation used to place playback in the world.
+ *
  * @param mode actor placement resolves its transform from the actor; external placement uses position and yaw
  * @param position finite absolute world position in blocks, validated even in {@link Mode#ACTOR} mode
  * @param yaw finite world yaw in degrees, validated and wrapped to {@code [-180, 180)} even in {@link Mode#ACTOR} mode

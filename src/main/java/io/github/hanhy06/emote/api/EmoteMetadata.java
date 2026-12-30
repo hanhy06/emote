@@ -3,7 +3,11 @@ package io.github.hanhy06.emote.api;
 import com.google.gson.JsonElement;
 import io.github.hanhy06.emote.util.EmoteTags;
 
-import java.util.*;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /** User-facing emote metadata; tags are immutable and extension JSON is defensively copied. */
 public record EmoteMetadata(String name, String description, List<String> tags, Map<String, JsonElement> additional) {
@@ -36,8 +40,8 @@ public record EmoteMetadata(String name, String description, List<String> tags, 
     private static Map<String, JsonElement> copyAdditional(Map<String, JsonElement> source) {
         LinkedHashMap<String, JsonElement> copy = new LinkedHashMap<>();
         source.forEach((key, value) -> copy.put(
-            Objects.requireNonNull(key, "metadata key"),
-            Objects.requireNonNull(value, "metadata value").deepCopy()
+                Objects.requireNonNull(key, "metadata key"),
+                Objects.requireNonNull(value, "metadata value").deepCopy()
         ));
         return Collections.unmodifiableMap(copy);
     }

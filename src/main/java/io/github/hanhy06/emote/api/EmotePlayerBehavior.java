@@ -14,16 +14,18 @@ public record EmotePlayerBehavior(boolean hidden, boolean autoThirdPerson, StopC
 
     /**
      * Conditions that can interrupt player-bound playback.
-     * @param movementDistance horizontal distance threshold in blocks; zero disables movement interruption, and playback stops only when the distance exceeds a positive threshold
+     *
+     * @param movementDistance horizontal distance threshold in blocks; zero disables movement interruption,
+     *                         and playback stops only when the distance exceeds a positive threshold
      */
     public record StopConditions(
-        double movementDistance,
-        boolean jump,
-        boolean submerge,
-        boolean ride,
-        boolean damage,
-        boolean attack,
-        boolean gameModeChange
+            double movementDistance,
+            boolean jump,
+            boolean submerge,
+            boolean ride,
+            boolean damage,
+            boolean attack,
+            boolean gameModeChange
     ) {
         public StopConditions {
             if (!Double.isFinite(movementDistance) || movementDistance < 0.0D) {

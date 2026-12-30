@@ -15,11 +15,11 @@ import java.util.Objects;
  * Choices for every repetition are selected when a playback session is created.
  */
 public record EmoteSequence(
-    Identifier id,
-    EmoteMetadata metadata,
-    Settings settings,
-    List<Step> steps,
-    List<EmoteCallback> callbacks
+        Identifier id,
+        EmoteMetadata metadata,
+        Settings settings,
+        List<Step> steps,
+        List<EmoteCallback> callbacks
 ) {
     /** Choice targets that continue, end repetitions of the current step, or clear the pose until playback is moved. */
     public enum Control {

@@ -29,7 +29,9 @@ public abstract class EmoteApi {
         }
     }
 
-    /** @throws IllegalStateException if Emote has not initialized yet */
+    /**
+     * @throws IllegalStateException if Emote has not initialized yet
+     */
     public static EmoteApi getInstance() {
         EmoteApi currentInstance = INSTANCE;
         if (currentInstance == null) {
@@ -59,6 +61,7 @@ public abstract class EmoteApi {
 
     /**
      * Registers an Animation until removed or the server stops; runtime registrations survive content reloads.
+     *
      * @throws EmoteLoadException if the Animation cannot be prepared
      * @throws IllegalArgumentException if the identifier is already registered or loaded from a file
      * @throws IllegalStateException if the runtime registry is full
@@ -68,6 +71,7 @@ public abstract class EmoteApi {
     /**
      * Registers a Sequence with already available, compatible Animations, for the same lifetime as an Animation registration.
      * A later content change can invalidate and remove the Sequence if its dependencies become unavailable or incompatible.
+     *
      * @throws EmoteLoadException if the Sequence or its Animation references cannot be prepared
      * @throws IllegalArgumentException if the identifier is already registered or loaded from a file
      * @throws IllegalStateException if the runtime registry is full
@@ -97,5 +101,4 @@ public abstract class EmoteApi {
 
     /** Registers server-thread start/stop notifications for player and actorless sessions. */
     public abstract ListenerRegistration addPlaybackListener(EmotePlaybackListener listener);
-
 }

@@ -7,6 +7,9 @@ import java.util.Objects;
 
 /** Outcome of a playback request. */
 public sealed interface PlayResult {
+    /**
+     * An accepted request with a pending session; playback can still fail before its first frame is applied.
+     */
     record Success(Playback playback) implements PlayResult {
         public Success {
             Objects.requireNonNull(playback, "playback");
