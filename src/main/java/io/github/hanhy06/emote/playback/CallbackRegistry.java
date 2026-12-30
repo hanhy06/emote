@@ -14,18 +14,26 @@ public final class CallbackRegistry {
     private final ConcurrentHashMap<Identifier, RegisteredCallbacks> registrations = new ConcurrentHashMap<>();
 
     public Registration register(Identifier id, EmoteCallbacks callbacks) {
-        RegisteredCallbacks registration = new RegisteredCallbacks(Objects.requireNonNull(id, "id"), Objects.requireNonNull(callbacks, "callbacks"));
+        RegisteredCallbacks registration = new RegisteredCallbacks(
+                Objects.requireNonNull(id, "id"), Objects.requireNonNull(callbacks, "callbacks")
+        );
         if (this.registrations.putIfAbsent(id, registration) != null) {
             throw new IllegalArgumentException("Callbacks are already registered: " + id);
         }
         return registration;
     }
 
+    /**
+     * Resolves definitions in their declared order, retaining each callback instance and payload.
+     * Unregistering a callback later does not change these bindings.
+     */
     public List<Binding> resolve(List<EmoteCallback> definitions) {
         List<Binding> bindings = new ArrayList<>();
         for (EmoteCallback definition : definitions) {
             RegisteredCallbacks registration = this.registrations.get(definition.name());
-            if (registration == null) throw new IllegalArgumentException("Unknown emote callback: " + definition.name());
+            if (registration == null) {
+                throw new IllegalArgumentException("Unknown emote callback: " + definition.name());
+            }
             bindings.add(new Binding(registration.callbacks, definition.payload()));
         }
         return List.copyOf(bindings);
@@ -47,8 +55,19 @@ public final class CallbackRegistry {
             this.callbacks = callbacks;
         }
 
-        public Identifier getId() { return this.id; }
-        public boolean isRegistered() { return CallbackRegistry.this.registrations.get(this.id) == this; }
-        public boolean unregister() { return CallbackRegistry.this.registrations.remove(this.id, this); }
+        @Override
+        public Identifier getId() {
+            return this.id;
+        }
+
+        @Override
+        public boolean isRegistered() {
+            return CallbackRegistry.this.registrations.get(this.id) == this;
+        }
+
+        @Override
+        public boolean unregister() {
+            return CallbackRegistry.this.registrations.remove(this.id, this);
+        }
     }
 }

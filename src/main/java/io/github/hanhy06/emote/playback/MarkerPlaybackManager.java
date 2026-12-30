@@ -20,6 +20,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * Maintains playback for loaded markers using their {@code emote} and {@code emote_skin} custom data.
+ * Completed or reloaded playback restarts on the next tick while the marker remains available.
+ */
 public final class MarkerPlaybackManager {
     private final PlaybackEngine engine;
     private final EmoteCatalog catalog;
@@ -40,15 +44,23 @@ public final class MarkerPlaybackManager {
 
     public void register() {
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
-            if (entity instanceof Marker marker) this.markers.put(marker.getUUID(), new Entry(marker));
+            if (entity instanceof Marker marker) {
+                this.markers.put(marker.getUUID(), new Entry(marker));
+            }
         });
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
-            if (!(entity instanceof Marker marker)) return;
+            if (!(entity instanceof Marker marker)) {
+                return;
+            }
             UUID markerId = marker.getUUID();
             Entry entry = this.markers.get(markerId);
-            if (entry == null || entry.marker != marker) return;
+            if (entry == null || entry.marker != marker) {
+                return;
+            }
             this.markers.remove(markerId);
-            if (entry.session != null) this.engine.stop(entry.session, PlaybackStopReason.ENTITY_UNAVAILABLE);
+            if (entry.session != null) {
+                this.engine.stop(entry.session, PlaybackStopReason.ENTITY_UNAVAILABLE);
+            }
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> this.running = true);
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> this.running = false);
@@ -56,10 +68,14 @@ public final class MarkerPlaybackManager {
     }
 
     public void tick() {
-        if (!this.running || this.markers.isEmpty()) return;
+        if (!this.running || this.markers.isEmpty()) {
+            return;
+        }
         long serverTick = EmoteMod.SERVER.getTickCount();
         for (Entry entry : List.copyOf(this.markers.values())) {
-            if (entry.marker.isRemoved()) continue;
+            if (entry.marker.isRemoved()) {
+                continue;
+            }
             CustomData customData = entry.marker.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
             MarkerEmoteSettings settings = entry.settings;
             if (customData != entry.customData) {
@@ -69,25 +85,37 @@ public final class MarkerPlaybackManager {
             if (!settings.equals(entry.settings) || entry.catalogRevision != this.catalogRevision) {
                 entry.settings = settings;
                 entry.catalogRevision = this.catalogRevision;
+                // Retry blocked playback only after its settings or the catalog changes.
                 entry.blocked = false;
                 entry.nextAttemptTick = serverTick;
                 entry.needsStart = true;
             }
             if (settings.emoteId().isEmpty()) {
-                if (entry.session != null) this.engine.stop(entry.session, PlaybackStopReason.MANUAL);
+                if (entry.session != null) {
+                    this.engine.stop(entry.session, PlaybackStopReason.MANUAL);
+                }
                 entry.needsStart = false;
                 continue;
             }
-            if (!entry.blocked && entry.needsStart && serverTick >= entry.nextAttemptTick) start(entry, serverTick);
+            if (!entry.blocked && entry.needsStart && serverTick >= entry.nextAttemptTick) {
+                start(entry, serverTick);
+            }
             if (entry.session != null && !entry.needsStart && entry.skinRevision != this.skinRevision) {
                 entry.skinRevision = this.skinRevision;
                 var preparation = this.skins.prepareNamedSkin(entry.settings.skinName(), entry.session.playback().emote());
-                if (preparation.ready()) entry.session.scene().setSkins(preparation.textures());
-                else this.engine.stop(entry.session, PlaybackStopReason.RELOAD);
+                if (preparation.ready()) {
+                    entry.session.scene().setSkins(preparation.textures());
+                } else {
+                    this.engine.stop(entry.session, PlaybackStopReason.RELOAD);
+                }
             }
         }
     }
 
+    /**
+     * Starts or replaces the marker's session once its emote and skin are ready.
+     * Pending skins and display limits defer the next attempt by 20 ticks; other start failures block retries.
+     */
     private void start(Entry entry, long serverTick) {
         PreparedEmote emote = this.catalog.find(entry.settings.emoteId());
         if (emote == null) {
@@ -107,12 +135,15 @@ public final class MarkerPlaybackManager {
         entry.skinRevision = this.skinRevision;
         var lifecycle = new PlaybackEngine.Lifecycle() {
             @Override
-            public void onRegistered(PlaybackSession session) { entry.session = session; }
+            public void onRegistered(PlaybackSession session) {
+                entry.session = session;
+            }
 
             @Override
             public @Nullable PlaybackStopReason beforeTick(PlaybackSession session) {
                 return entry.marker.isRemoved() || !entry.marker.level().dimension().equals(session.levelKey())
-                    ? PlaybackStopReason.ENTITY_UNAVAILABLE : null;
+                        ? PlaybackStopReason.ENTITY_UNAVAILABLE
+                        : null;
             }
 
             @Override
@@ -121,16 +152,22 @@ public final class MarkerPlaybackManager {
             }
 
             @Override
-            public float rotationDeadzone(PlaybackSession session) { return 0; }
+            public float rotationDeadzone(PlaybackSession session) {
+                return 0;
+            }
 
             @Override
             public void onClosing(PlaybackSession session) {
-                if (entry.session == session) entry.session = null;
+                if (entry.session == session) {
+                    entry.session = null;
+                }
             }
 
             @Override
             public void onStopped(PlaybackSession session, PlaybackStopReason reason) {
-                if (entry.session != null) return;
+                if (entry.session != null) {
+                    return;
+                }
                 if (reason == PlaybackStopReason.FINISHED || reason == PlaybackStopReason.RELOAD) {
                     entry.needsStart = true;
                     entry.nextAttemptTick = EmoteMod.SERVER.getTickCount() + 1L;
@@ -142,14 +179,23 @@ public final class MarkerPlaybackManager {
         Marker marker = entry.marker;
         ServerLevel level = (ServerLevel) marker.level();
         var result = this.engine.start(
-            new PlaybackEngine.Request(
-                level, RootTransform.create(marker.position(), marker.getYRot()), emote,
-                Map.of("actor", marker), MolangQueries.forEntity(marker),
-                EmoteMod.SERVER.createCommandSourceStack().withEntity(marker).withLevel(level)
-                    .withPosition(marker.position()).withRotation(marker.getRotationVector()),
-                preparation.textures(), lifecycle, PlaybackPlacement.Mode.ACTOR, true
-            ),
-            entry.session
+                new PlaybackEngine.Request(
+                        level,
+                        RootTransform.create(marker.position(), marker.getYRot()),
+                        emote,
+                        Map.of("actor", marker),
+                        MolangQueries.forEntity(marker),
+                        EmoteMod.SERVER.createCommandSourceStack()
+                                .withEntity(marker)
+                                .withLevel(level)
+                                .withPosition(marker.position())
+                                .withRotation(marker.getRotationVector()),
+                        preparation.textures(),
+                        lifecycle,
+                        PlaybackPlacement.Mode.ACTOR,
+                        true
+                ),
+                entry.session
         );
         if (result instanceof PlaybackEngine.StartResult.Failure failure) {
             if (failure.reason() == PlaybackEngine.FailureReason.DISPLAY_LIMIT) {
@@ -187,6 +233,8 @@ public final class MarkerPlaybackManager {
         private boolean needsStart;
         private boolean blocked;
 
-        private Entry(Marker marker) { this.marker = marker; }
+        private Entry(Marker marker) {
+            this.marker = marker;
+        }
     }
 }

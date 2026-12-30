@@ -4,6 +4,7 @@ import net.minecraft.world.entity.Entity;
 
 public interface VirtualDisplayEntity {
     void emote$markVirtualDisplay();
+
     boolean emote$isVirtualDisplay();
 
     static boolean isVirtual(Entity entity) {

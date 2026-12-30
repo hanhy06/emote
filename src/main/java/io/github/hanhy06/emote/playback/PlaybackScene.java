@@ -45,9 +45,20 @@ import org.joml.Matrix4fc;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.Predicate;
 
+/**
+ * Applies playback poses, visibility, skins and NBT to a scene's virtual displays.
+ * Placement is prepared before frame calculation and committed afterward on the server thread.
+ */
 public final class PlaybackScene implements EmotePlayback.PoseTarget {
     private static final String SKIN_PROFILE_NAME = "emote";
     private static final int RESPONSIVE_INTERPOLATION_TICKS = 1;
@@ -70,55 +81,103 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     private Placement preparedPlacement;
     private Predicate<ServerPlayer> viewerFilter = _ -> true;
 
-    private PlaybackScene(ServerLevel level, RootTransform root, PreparedEmote emote, VirtualDisplayTracker displays,
-                          Map<String, NodeInstance> nodes) {
+    private PlaybackScene(
+            ServerLevel level,
+            RootTransform root,
+            PreparedEmote emote,
+            VirtualDisplayTracker displays,
+            Map<String, NodeInstance> nodes
+    ) {
         this.level = Objects.requireNonNull(level, "level");
         this.root = Objects.requireNonNull(root, "root");
         this.emote = Objects.requireNonNull(emote, "emote");
         this.displays = displays;
         this.nodes = Map.copyOf(nodes);
-        this.displayAttachments = this.nodes.values().stream().flatMap(node -> node.attachments().values().stream())
-            .filter(attachment -> !attachment.isAnchor()).toList();
+        this.displayAttachments = this.nodes.values().stream()
+                .flatMap(node -> node.attachments().values().stream())
+                .filter(attachment -> !attachment.isAnchor())
+                .toList();
         this.viewYaw = root.yaw();
     }
 
-    public RootTransform root() { return this.root; }
-    public Map<String, NodeInstance> nodes() { return this.nodes; }
-    public int displayEntityCount() { return this.displayAttachments.size(); }
-    public float viewYaw() { return this.viewYaw; }
-    ServerLevel level() { return this.level; }
-    List<AttachmentInstance> displayAttachments() { return this.displayAttachments; }
-    public void setViewerFilter(Predicate<ServerPlayer> filter) { this.viewerFilter = Objects.requireNonNull(filter); }
-    boolean isVisibleTo(ServerPlayer player) { return this.viewerFilter.test(player); }
+    @Override
+    public RootTransform root() {
+        return this.root;
+    }
 
-    // Stage the next root placement here; applyPlacement mutates display entities after frame calculation.
+    public Map<String, NodeInstance> nodes() {
+        return this.nodes;
+    }
+
+    public int displayEntityCount() {
+        return this.displayAttachments.size();
+    }
+
+    public float viewYaw() {
+        return this.viewYaw;
+    }
+
+    ServerLevel level() {
+        return this.level;
+    }
+
+    List<AttachmentInstance> displayAttachments() {
+        return this.displayAttachments;
+    }
+
+    public void setViewerFilter(Predicate<ServerPlayer> filter) {
+        this.viewerFilter = Objects.requireNonNull(filter);
+    }
+
+    boolean isVisibleTo(ServerPlayer player) {
+        return this.viewerFilter.test(player);
+    }
+
+    /**
+     * Stages position and viewing direction without changing display entities.
+     * The root rotation is preserved; yaw changes within the deadzone leave the viewing direction unchanged.
+     */
     public void preparePlacement(RootTransform placement, float rotationDeadzone) {
         this.preparedRoot = new RootTransform(placement.position(), this.root.yaw(), this.root.rotationMatrix());
         float difference = Mth.wrapDegrees(placement.yaw() - this.viewYaw);
         this.preparedViewYaw = Math.abs(difference) > rotationDeadzone
-            ? Mth.wrapDegrees(this.viewYaw + difference - Math.copySign(rotationDeadzone, difference)) : this.viewYaw;
+                ? Mth.wrapDegrees(this.viewYaw + difference - Math.copySign(rotationDeadzone, difference))
+                : this.viewYaw;
         float previousRelativeYaw = this.root.relativeYaw(this.viewYaw);
         float relativeYaw = this.preparedRoot.relativeYaw(this.preparedViewYaw);
         this.preparedPlacement = new Placement(
-            this.preparedRoot.position().equals(this.root.position()) ? null : this.preparedRoot.position(),
-            Mth.packDegrees(previousRelativeYaw) == Mth.packDegrees(relativeYaw) ? null : relativeYaw,
-            positionRotationInterpolationTicks(rotationDeadzone));
+                this.preparedRoot.position().equals(this.root.position()) ? null : this.preparedRoot.position(),
+                Mth.packDegrees(previousRelativeYaw) == Mth.packDegrees(relativeYaw) ? null : relativeYaw,
+                positionRotationInterpolationTicks(rotationDeadzone)
+        );
     }
 
-    @Override public RootTransform frameRoot() { return this.preparedRoot; }
-    @Override public float frameOrientationYaw() { return this.preparedViewYaw; }
+    @Override
+    public RootTransform frameRoot() {
+        return this.preparedRoot;
+    }
+
+    @Override
+    public float frameOrientationYaw() {
+        return this.preparedViewYaw;
+    }
 
     public void applyPlacement() {
         this.root = this.preparedRoot;
         this.viewYaw = this.preparedViewYaw;
         for (AttachmentInstance attachment : this.displayAttachments) {
             Display display = attachment.entity();
-            if (this.preparedPlacement.position() != null) display.setPos(this.preparedPlacement.position());
+            if (this.preparedPlacement.position() != null) {
+                display.setPos(this.preparedPlacement.position());
+            }
             ((DisplayAccessor) display).emote$setPosRotInterpolationDuration(this.preparedPlacement.interpolationTicks());
-            if (this.preparedPlacement.yaw() != null) display.setYRot(this.preparedPlacement.yaw());
+            if (this.preparedPlacement.yaw() != null) {
+                display.setYRot(this.preparedPlacement.yaw());
+            }
         }
     }
 
+    @Override
     public float orientationYaw() {
         return Mth.wrapDegrees(this.root.yaw() + this.root.relativeYaw(this.viewYaw));
     }
@@ -156,7 +215,9 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
 
     private NodeInstance requiredNode(String nodeId) {
         NodeInstance node = this.nodes.get(nodeId);
-        if (node == null) throw new IllegalStateException("Missing playback node: " + nodeId);
+        if (node == null) {
+            throw new IllegalStateException("Missing playback node: " + nodeId);
+        }
         return node;
     }
 
@@ -167,21 +228,27 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
 
     public void applyAnimationSkin(@Nullable String animationId) {
         this.skinAnimationId = animationId;
-        if (animationId == null) return;
+        if (animationId == null) {
+            return;
+        }
         Map<PlayerSkinRegion, String> skin = this.skins.get(animationId);
-        if (skin == null || skin.equals(this.appliedSkin)) return;
+        if (skin == null || skin.equals(this.appliedSkin)) {
+            return;
+        }
         for (SkinBinding binding : this.emote.skinBindings()) {
             NodeInstance node = this.nodes.get(binding.nodeId());
             if (node == null) {
                 continue;
             }
             AttachmentInstance attachment = node.attachments().get(binding.attachmentId());
-            if (attachment == null) continue;
+            if (attachment == null) {
+                continue;
+            }
             String textureUrl = skin.get(binding.region());
             if (textureUrl == null
-                || !(attachment.entity() instanceof Display.ItemDisplay itemDisplay)
-                || !(attachment.displayContent() instanceof DisplayData.Item(ItemStack itemStack, var displayContext))
-                || !itemStack.is(Items.PLAYER_HEAD)) {
+                    || !(attachment.entity() instanceof Display.ItemDisplay itemDisplay)
+                    || !(attachment.displayContent() instanceof DisplayData.Item(ItemStack itemStack, var displayContext))
+                    || !itemStack.is(Items.PLAYER_HEAD)) {
                 continue;
             }
             ItemStack skinnedStack = itemStack.copy();
@@ -189,7 +256,8 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
             attachment.setDisplayContent(new DisplayData.Item(skinnedStack, displayContext));
             TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, itemDisplay.registryAccess());
             ItemStack initialItem = TagValueInput.create(ProblemReporter.DISCARDING, itemDisplay.registryAccess(), attachment.initialEntityData())
-                .read("item", ItemStack.CODEC).orElse(ItemStack.EMPTY);
+                    .read("item", ItemStack.CODEC)
+                    .orElse(ItemStack.EMPTY);
             if (initialItem.is(Items.PLAYER_HEAD)) {
                 initialItem.set(DataComponents.PROFILE, createSkinProfile(textureUrl));
                 output.store("item", ItemStack.CODEC, initialItem);
@@ -226,9 +294,17 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
             EmoteAnimation.Node node = emote.nodes().get(nodeId);
             Map<String, DisplayData> preparedData = emote.displayContents().getOrDefault(nodeId, Map.of());
             LinkedHashMap<String, AttachmentInstance> attachments = new LinkedHashMap<>();
-            node.attachments().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
-                attachments.put(entry.getKey(), createAttachment(level, root, nodeId, entry.getKey(),
-                    entry.getValue(), preparedData.get(entry.getKey()), emote.rotationDeadzone())));
+            node.attachments().entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .forEach(entry -> attachments.put(entry.getKey(), createAttachment(
+                            level,
+                            root,
+                            nodeId,
+                            entry.getKey(),
+                            entry.getValue(),
+                            preparedData.get(entry.getKey()),
+                            emote.rotationDeadzone()
+                    )));
             instances.put(nodeId, new NodeInstance(node.visible(), attachments));
         }
         return new PlaybackScene(level, root, emote, displays, instances);
@@ -243,7 +319,9 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
         var scoreboard = this.level.getScoreboard();
         for (AttachmentInstance attachment : this.displayAttachments) {
             Display display = attachment.entity();
-            if (!display.isRemoved()) display.discard();
+            if (!display.isRemoved()) {
+                display.discard();
+            }
             scoreboard.entityRemoved(display);
         }
     }
@@ -260,40 +338,54 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     void setDisplay(String nodeId, String attachmentId, BlockState state) {
         AttachmentInstance attachment = requireDisplay(nodeId, attachmentId, Display.BlockDisplay.class);
         attachment.setDisplayContent(new DisplayData.Block(state));
-        if (attachment.displayed) applyDisplayContent(attachment, true);
+        if (attachment.displayed) {
+            applyDisplayContent(attachment, true);
+        }
     }
 
     void setDisplay(String nodeId, String attachmentId, ItemStack item) {
         AttachmentInstance attachment = requireDisplay(nodeId, attachmentId, Display.ItemDisplay.class);
         var context = ((DisplayData.Item) attachment.displayContent()).displayContext();
         attachment.setDisplayContent(new DisplayData.Item(item, context));
-        if (attachment.displayed) applyDisplayContent(attachment, true);
+        if (attachment.displayed) {
+            applyDisplayContent(attachment, true);
+        }
     }
 
     void setDisplay(String nodeId, String attachmentId, Component text) {
         AttachmentInstance attachment = requireDisplay(nodeId, attachmentId, Display.TextDisplay.class);
         Component resolved = resolveText((Display.TextDisplay) attachment.entity(), text);
         attachment.setDisplayContent(new DisplayData.Text(resolved));
-        if (attachment.displayed) applyDisplayContent(attachment, true);
+        if (attachment.displayed) {
+            applyDisplayContent(attachment, true);
+        }
     }
 
     private void setVisible(NodeInstance node, AttachmentInstance attachment, boolean visible, boolean loadedNbt) {
-        if (attachment.isAnchor() || attachment.displayed == visible && !loadedNbt) return;
+        if (attachment.isAnchor() || attachment.displayed == visible && !loadedNbt) {
+            return;
+        }
         if (visible && node.latestTransformation != null) {
-            applyTransformation(attachment, node.latestTransformation, attachment.displayed ? attachment.appliedInterpolationDuration : 0, true);
+            applyTransformation(
+                    attachment,
+                    node.latestTransformation,
+                    attachment.displayed ? attachment.appliedInterpolationDuration : 0,
+                    true
+            );
         }
         applyDisplayContent(attachment, visible);
     }
 
     private static void applyDisplayContent(AttachmentInstance attachment, boolean visible) {
+        // Hide the content while retaining the display entity and its stored content.
         switch (attachment.displayContent()) {
             case DisplayData.Item(ItemStack itemStack, var _) ->
-                ((ItemDisplayAccessor) attachment.entity()).emote$setItemStack(visible ? itemStack : ItemStack.EMPTY);
+                    ((ItemDisplayAccessor) attachment.entity()).emote$setItemStack(visible ? itemStack : ItemStack.EMPTY);
             case DisplayData.Block(var blockState) -> ((BlockDisplayAccessor) attachment.entity()).emote$setBlockState(
-                visible ? blockState : Blocks.AIR.defaultBlockState()
+                    visible ? blockState : Blocks.AIR.defaultBlockState()
             );
             case DisplayData.Text(Component text) ->
-                ((TextDisplayAccessor) attachment.entity()).emote$setText(visible ? text : Component.empty());
+                    ((TextDisplayAccessor) attachment.entity()).emote$setText(visible ? text : Component.empty());
             case null -> {
             }
         }
@@ -304,7 +396,9 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     public void applyNbt(String nodeId, String attachmentId, CompoundTag nbt, Set<String> remove) {
         NodeInstance node = requiredNode(nodeId);
         AttachmentInstance attachment = node.attachments().get(attachmentId);
-        if (attachment.isAnchor()) return;
+        if (attachment.isAnchor()) {
+            return;
+        }
         TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, attachment.entity().registryAccess());
         attachment.entity().saveWithoutId(output);
         CompoundTag current = output.buildResult();
@@ -313,7 +407,9 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     }
 
     private void resetNbt(NodeInstance node, AttachmentInstance attachment) {
-        if (attachment.isAnchor() || !attachment.hasModifiedNbt()) return;
+        if (attachment.isAnchor() || !attachment.hasModifiedNbt()) {
+            return;
+        }
         TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, attachment.entity().registryAccess());
         attachment.entity().saveWithoutId(output);
         CompoundTag current = output.buildResult();
@@ -321,12 +417,18 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
         loadNbt(node, attachment, current, restored);
     }
 
+    /**
+     * Reloads entity NBT and refreshes the stored display content before reapplying visibility.
+     * Invalidates the transform cache so the scene's transform can be applied again.
+     */
     private void loadNbt(NodeInstance node, AttachmentInstance attachment, CompoundTag current, Set<String> changed) {
         attachment.entity().load(TagValueInput.create(ProblemReporter.DISCARDING, attachment.entity().registryAccess(), current));
         attachment.appliedTransformation = null;
         if (attachment.entity() instanceof Display.ItemDisplay && (changed.contains("item") || changed.contains("item_display"))) {
             ItemDisplayAccessor accessor = (ItemDisplayAccessor) attachment.entity();
-            ItemStack item = changed.contains("item") ? accessor.emote$getItemStack() : ((DisplayData.Item) attachment.displayContent()).itemStack();
+            ItemStack item = changed.contains("item")
+                    ? accessor.emote$getItemStack()
+                    : ((DisplayData.Item) attachment.displayContent()).itemStack();
             attachment.setDisplayContent(new DisplayData.Item(item, accessor.emote$getItemTransform()));
         } else if (attachment.entity() instanceof Display.BlockDisplay && changed.contains("block_state")) {
             attachment.setDisplayContent(new DisplayData.Block(((BlockDisplayAccessor) attachment.entity()).emote$getBlockState()));
@@ -351,13 +453,13 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     }
 
     private static AttachmentInstance createAttachment(
-        ServerLevel level,
-        RootTransform root,
-        String nodeId,
-        String attachmentId,
-        EmoteAnimation.Attachment attachment,
-        DisplayData preparedData,
-        float rotationDeadzone
+            ServerLevel level,
+            RootTransform root,
+            String nodeId,
+            String attachmentId,
+            EmoteAnimation.Attachment attachment,
+            DisplayData preparedData,
+            float rotationDeadzone
     ) {
         if (attachment instanceof EmoteAnimation.ExternalAttachment) {
             return new AttachmentInstance(attachment.visible(), null, null);
@@ -384,7 +486,8 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
 
     private static Display createDisplay(ServerLevel level, EmoteAnimation.Attachment attachment) {
         Display display = switch (attachment) {
-            case EmoteAnimation.ItemAttachment _, EmoteAnimation.SkinAttachment _ -> EntityTypes.ITEM_DISPLAY.create(level, EntitySpawnReason.COMMAND);
+            case EmoteAnimation.ItemAttachment _, EmoteAnimation.SkinAttachment _ ->
+                    EntityTypes.ITEM_DISPLAY.create(level, EntitySpawnReason.COMMAND);
             case EmoteAnimation.BlockAttachment ignored -> EntityTypes.BLOCK_DISPLAY.create(level, EntitySpawnReason.COMMAND);
             case EmoteAnimation.TextAttachment ignored -> EntityTypes.TEXT_DISPLAY.create(level, EntitySpawnReason.COMMAND);
             default -> throw new IllegalArgumentException("Attachment does not provide a display entity");
@@ -400,10 +503,7 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
         return rotationDeadzone == 0.0F ? RESPONSIVE_INTERPOLATION_TICKS : VIEW_ROTATION_INTERPOLATION_TICKS;
     }
 
-    private static DisplayData applyRuntimeData(
-        Display entity,
-        DisplayData preparedData
-    ) {
+    private static DisplayData applyRuntimeData(Display entity, DisplayData preparedData) {
         return switch (preparedData) {
             case DisplayData.Item(ItemStack itemStack, var displayContext) -> {
                 ItemDisplayAccessor accessor = (ItemDisplayAccessor) entity;
@@ -424,9 +524,17 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
         };
     }
 
-    private void applyTransformation(AttachmentInstance attachment, Transformation transformation, int interpolationDurationTicks, boolean force) {
-        if (!force && attachment.appliedTransformation != null && transformation.getMatrix().equals(attachment.appliedTransformation.getMatrix(), TRANSFORM_UPDATE_EPSILON)
-            && interpolationDurationTicks == attachment.appliedInterpolationDuration) return;
+    private void applyTransformation(
+            AttachmentInstance attachment,
+            Transformation transformation,
+            int interpolationDurationTicks,
+            boolean force
+    ) {
+        if (!force && attachment.appliedTransformation != null
+                && transformation.getMatrix().equals(attachment.appliedTransformation.getMatrix(), TRANSFORM_UPDATE_EPSILON)
+                && interpolationDurationTicks == attachment.appliedInterpolationDuration) {
+            return;
+        }
         DisplayAccessor accessor = (DisplayAccessor) attachment.entity();
         accessor.emote$setTransformation(transformation);
         accessor.emote$setTransformationInterpolationDuration(interpolationDurationTicks);
@@ -438,7 +546,7 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
     private static Component resolveText(Display.TextDisplay entity, Component text) {
         try {
             var source = entity.createCommandSourceStackForNameResolution((ServerLevel) entity.level())
-                .withPermission(LevelBasedPermissionSet.GAMEMASTER);
+                    .withPermission(LevelBasedPermissionSet.GAMEMASTER);
             return ComponentUtils.resolve(ResolutionContext.create(source), text);
         } catch (CommandSyntaxException exception) {
             throw new IllegalStateException("Failed to resolve display entity text", exception);
@@ -457,7 +565,9 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
             this.visible = initiallyVisible;
         }
 
-        public Map<String, AttachmentInstance> attachments() { return this.attachments; }
+        public Map<String, AttachmentInstance> attachments() {
+            return this.attachments;
+        }
     }
 
     private record Placement(@Nullable Vec3 position, @Nullable Float yaw, int interpolationTicks) {}
@@ -507,6 +617,10 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
             this.initialEntityData.put("item", item.copy());
         }
 
+        /**
+         * Restores fields changed by the previous patch before applying the new one.
+         * Fields outside these patches retain their current entity values.
+         */
         Set<String> replaceNbtState(CompoundTag current, CompoundTag merge, Set<String> remove) {
             Set<String> changed = new HashSet<>(restoreNbtFields(current));
             changed.addAll(merge.keySet());
@@ -522,8 +636,11 @@ public final class PlaybackScene implements EmotePlayback.PoseTarget {
             Set<String> restored = Set.copyOf(this.modifiedNbtFields);
             for (String field : restored) {
                 Tag initial = this.initialEntityData.get(field);
-                if (initial == null) current.remove(field);
-                else current.put(field, initial.copy());
+                if (initial == null) {
+                    current.remove(field);
+                } else {
+                    current.put(field, initial.copy());
+                }
             }
             this.modifiedNbtFields.clear();
             return restored;
